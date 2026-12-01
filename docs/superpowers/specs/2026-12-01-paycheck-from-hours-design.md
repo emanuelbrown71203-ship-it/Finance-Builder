@@ -97,13 +97,20 @@ After setup, the series' coming paychecks show "From your hours" and the estimat
 - **Learning**: the data points are the last six paychecks of the series that came in and have hours for
   both their weeks: (gross, deposited amount). Fit **take-home = keep × gross − fixed** (a share kept after
   taxes, less fixed deductions like benefits) by least squares.
-  - With one data point, or when the past paychecks' gross differ by less than 10%, or when the fit comes
-    out with a negative fixed amount or a keep share outside 40%–100%, use the simple share instead:
-    fixed = 0, keep = total deposited ÷ total gross.
+  - The two-number fit needs **three or more** data points whose gross differ by at least 10%, and must
+    come out with fixed ≥ 0 and keep > 0; with a rate, keep must also be between 40% and 100% of gross.
+    Otherwise (one or two data points, too-similar paychecks, or a fit outside those bounds) use the simple
+    share: fixed = 0, keep = total deposited ÷ total gross. (Without a rate, keep is take-home per paid
+    hour, so only the fixed ≥ 0 / keep > 0 checks apply.) *(Builder-check call.)*
+- **One unit at a time.** The earliest rate the person enters also covers every week before it, so all
+  paychecks are worked out in dollars once any rate exists (and in paid hours while none does); the fit
+  never mixes the two. A later rate change applies from its week on. *(Builder-check call.)*
 - **A coming paycheck's estimate** = keep × its gross − fixed, rounded to the cent. Weeks without hours
   count as **usual hours**: the middle (median) of the last six weeks entered.
-- **How sure**: "usually within $X" = the average gap between what each past data point deposited and what
-  the fit says it should have, rounded to the dollar; shown when there are two or more data points.
+- **How sure**: "usually within $X" = how far off each past paycheck would have been **if it had been
+  predicted from the others** (leave one out: refit without it, predict it, average the gaps), rounded to
+  the dollar. Shown with two or more data points; with one, the row says "Rough until a few more paychecks
+  come in." A fit through every point can't claim "within $0". *(Builder-check call.)*
 - If the series has no data points yet (setup not finished), there's no estimate and nothing changes.
 
 ### Where the estimate is used
@@ -126,6 +133,10 @@ the work week it's entered in (or a week picked), and earlier weeks keep the old
 stay right. Without a rate, a raise shows up gradually as new paychecks teach the take-home per hour.
 
 ## Data (new tables, applied to the real database with the owner's standing OK, told each time)
+
+The owner gave a standing yes to database changes ("Yes, now and later"), on the condition that they're
+told each time. Order: apply the new tables to the real database first, then deploy the code that reads
+them (Home and Budget read them on every load), then tell the owner.
 
 - `pay_setup`: one row per person: the paycheck series it's for (`series_key`), the work week's first day
   (0 = Sunday, 1 = Monday), the gap in days from a pay period's end to its payday, created/updated times.
@@ -150,6 +161,15 @@ usual hours are worked out on read, like everything else in Passbook.
   instead of "are you sure", 44px tap targets, 16px inputs, light and dark.
 - `npm run check`, real-Postgres tests, screenshots at iPhone size in both modes, version bump, CLAUDE.md
   and README updated.
+
+## Settled by the builder check
+
+- Which paycheck the hours are for: the regular paycheck series (the one the month plan projects from).
+- A deposit that lands a day or two early or late still maps to the pay period by the nearest week end.
+- "1/2/3 days short" stays on a coming paycheck as a by-hand amount, worked out from that paycheck's
+  current estimate (or the usual without hours).
+- The work week's first day can't be changed once hours are saved (it would move every week); starting
+  over clears the setup and hours, with Undo.
 
 ## Left to the builder
 
