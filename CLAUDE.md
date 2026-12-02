@@ -255,6 +255,19 @@ for it to be remembered and used whenever an app is built.
 - **Sign-up is closed**: `SIGNUP_CODE` is empty on the live site (the owner will say if someone should
   get an account; then give it a new long code, redeploy, and empty it again after). The sign-in pages read it when
   the site is built. Don't reopen sign-up any other way.
+- **Partners** (the owner and their partner, invited only by the owner): one invite links two accounts
+  (`invites`: a 32-byte token kept only as a hash, 24 h, single use, carried after `#` in `/signup#invite=`;
+  an account made from an invite can't invite, no one with a partner can, and it links at most 3 banks). Each
+  has their own Passbook, and each decides in Settings whether the other may see theirs (`shares`, one row per
+  direction: only its owner flips `on`, and turning it on needs a fresh "confirm it's you"; only its viewer
+  flips `notify`). A sign-in can look at the partner's Passbook (`sessions.viewing_owner_id`, re-checked against
+  `shares.on` on every request in `getContext`): `ctx.userId` is the data owner, `ctx.actor` the person,
+  `ctx.viewOnly`. **`withUser` refuses a look-only context unless the route opts in** (`{ view: true }` for GET
+  reads, `"any"` only for `/api/view` and `/api/partner`, which act on `personOf(ctx)`);
+  `tests/routes-view.test.ts` walks every route, so a new route is closed to it by default. Never mark a route
+  that writes, or that shows security settings (passkeys, devices, connector, tap link, activity). The
+  partner's phone gets the owner's notes named as theirs (`sharedNote`, recorded as `shared:<owner>:<ref>`);
+  the owner hears when an invite is used. Sign out everywhere and a new password cancel unused invites.
 - **Vercel Authentication stays off for the live address** (the project's protection covers only
   previews and per-deployment URLs). Plaid's webhook, the Apple Card tap link and the Claude connector
   have to reach the app from outside, and with the wall on, bank updates (and so notifications) only

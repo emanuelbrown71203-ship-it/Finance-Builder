@@ -262,7 +262,9 @@ Conventions worth knowing before changing things:
 - Passwords are hashed with scrypt at OWASP's recommended strength; common ones and ones built
   from your name or email are refused. Passkeys store only the public half of the key and
   always check it's you (face, fingerprint or PIN).
-- New accounts are by invite code only, and with no code set sign-up is closed.
+- New accounts are by invite code only, and with no code set sign-up is closed. The owner can also invite
+  one partner with a one-time link (24 hours, kept only as a hash); partners each have their own Passbook and
+  can switch on a look-only view of the other's, which the server enforces on every request.
 - Sessions are random tokens stored hashed, in an HttpOnly, SameSite=Lax cookie (Secure and
   `__Host-` prefixed in production). They end after 30 days, or 14 days unused. You can change
   your password (which signs out every other device) or sign out of every device at once
