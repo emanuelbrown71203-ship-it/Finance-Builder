@@ -126,5 +126,13 @@ export const MIGRATION_STATEMENTS: string[] = [
   "ALTER TABLE \"saving_marks\" ADD CONSTRAINT \"saving_marks_user_id_users_id_fk\" FOREIGN KEY (\"user_id\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;",
   "ALTER TABLE \"saving_marks\" ADD CONSTRAINT \"saving_marks_goal_id_goals_id_fk\" FOREIGN KEY (\"goal_id\") REFERENCES \"public\".\"goals\"(\"id\") ON DELETE cascade ON UPDATE no action;",
   "CREATE UNIQUE INDEX \"saving_marks_goal_date_idx\" ON \"saving_marks\" USING btree (\"goal_id\",\"date\");",
-  "CREATE INDEX \"saving_marks_user_idx\" ON \"saving_marks\" USING btree (\"user_id\");"
+  "CREATE INDEX \"saving_marks_user_idx\" ON \"saving_marks\" USING btree (\"user_id\");",
+  "CREATE TABLE \"pay_rates\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"user_id\" text NOT NULL,\n\t\"from_week\" text NOT NULL,\n\t\"cents\" bigint NOT NULL,\n\t\"created_at\" timestamp with time zone DEFAULT now() NOT NULL\n);",
+  "CREATE TABLE \"pay_setup\" (\n\t\"user_id\" text PRIMARY KEY NOT NULL,\n\t\"series_key\" text NOT NULL,\n\t\"week_start_day\" integer NOT NULL,\n\t\"gap_days\" integer NOT NULL,\n\t\"created_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\t\"updated_at\" timestamp with time zone DEFAULT now() NOT NULL\n);",
+  "CREATE TABLE \"work_hours\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"user_id\" text NOT NULL,\n\t\"week_start\" text NOT NULL,\n\t\"hundredths\" integer NOT NULL,\n\t\"created_at\" timestamp with time zone DEFAULT now() NOT NULL\n);",
+  "ALTER TABLE \"pay_rates\" ADD CONSTRAINT \"pay_rates_user_id_users_id_fk\" FOREIGN KEY (\"user_id\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;",
+  "ALTER TABLE \"pay_setup\" ADD CONSTRAINT \"pay_setup_user_id_users_id_fk\" FOREIGN KEY (\"user_id\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;",
+  "ALTER TABLE \"work_hours\" ADD CONSTRAINT \"work_hours_user_id_users_id_fk\" FOREIGN KEY (\"user_id\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;",
+  "CREATE UNIQUE INDEX \"pay_rates_user_week_idx\" ON \"pay_rates\" USING btree (\"user_id\",\"from_week\");",
+  "CREATE UNIQUE INDEX \"work_hours_user_week_idx\" ON \"work_hours\" USING btree (\"user_id\",\"week_start\");"
 ];

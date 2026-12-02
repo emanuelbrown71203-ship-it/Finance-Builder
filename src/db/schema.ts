@@ -507,6 +507,50 @@ export const incomeAdjustments = pgTable(
   (t) => [uniqueIndex("income_adjustments_user_series_date_idx").on(t.userId, t.seriesKey, t.date)],
 );
 
+/**
+ * Paychecks worked out from hours: which paycheck the hours are for, the work week's first day, and how
+ * many days after a pay period ends its paycheck comes. One per person.
+ */
+export const paySetup = pgTable("pay_setup", {
+  userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  /** The paycheck's series (its key, like "in:team members"). */
+  seriesKey: text("series_key").notNull(),
+  /** 0 = Sunday, 1 = Monday. */
+  weekStartDay: integer("week_start_day").notNull(),
+  /** Days from the end of a pay period to its payday. */
+  gapDays: integer("gap_days").notNull(),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+/** The hourly rate, from the work week it starts. The latest one on or before a week applies. */
+export const payRates = pgTable(
+  "pay_rates",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    /** The first day of the work week the rate starts. */
+    fromWeek: text("from_week").notNull(),
+    cents: cents("cents").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("pay_rates_user_week_idx").on(t.userId, t.fromWeek)],
+);
+
+/** Hours worked each week, as typed by the owner, in hundredths (34.5 h = 3450). */
+export const workHours = pgTable(
+  "work_hours",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    /** The work week's first day. */
+    weekStart: text("week_start").notNull(),
+    hundredths: integer("hundredths").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("work_hours_user_week_idx").on(t.userId, t.weekStart)],
+);
+
 /** A category the owner made ("Car", "Tools"): everyday spending, with a name and a pixel icon. */
 export const userCategories = pgTable(
   "user_categories",
