@@ -15,6 +15,7 @@ import { send, useApi } from "@/components/use-api";
 import { budgetCategories, category } from "@/lib/categories";
 import { TxList } from "@/components/transactions";
 import { GoalDialog, type GoalSheet } from "@/components/goals";
+import { HoursSection, sureLine } from "@/components/hours";
 import { addMonthsToMonth, dayOfMonth, formatShort, monthEnd, monthName, monthOf } from "@/lib/dates";
 import { MonthBar, MonthLedger, type MonthFigures } from "@/components/month-money";
 import { sharePercent, type SavingTodo } from "@/lib/finance/savings";
@@ -207,11 +208,15 @@ function MonthAheadCard({ data, ahead }: { data: BudgetPayload; ahead: NonNullab
   );
 }
 
-/** The month's paychecks. A coming one can be set lighter (missed days), and the month re-plans around it. */
+/**
+ * The month's paychecks. Paid by the hour, a coming one is worked out from the week's hours; any coming one
+ * can also be set by hand (missed days), and the month re-plans around it.
+ */
 function PaychecksDialog({ data, open, onClose }: { data: BudgetPayload; open: boolean; onClose: () => void }) {
   return (
     <Dialog open={open} onClose={onClose} title={`Paychecks in ${monthName(data.month)}`}>
-      <p className="mb-3 text-ink-2">Missed a day or two? Set what a coming paycheck will be, and your month re-plans around it.</p>
+      {data.isCurrent && <HoursSection hours={data.hours} today={data.today} />}
+      <p className="mb-3 text-ink-2">{data.hours.setup ? "Coming paychecks are worked out from your hours. Something else changing one? Set it here, and your month re-plans around it." : "Missed a day or two? Set what a coming paycheck will be, and your month re-plans around it."}</p>
       <ul className="flex flex-col gap-2">
         {data.paychecks.map((p) => (
           <PaycheckRow key={`${p.key}|${p.date}|${p.amount}`} paycheck={p} />
@@ -226,14 +231,16 @@ function PaycheckRow({ paycheck: p }: { paycheck: BudgetPayload["paychecks"][num
   const [value, setValue] = useState(String(p.amount / 100));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const short = (days: number) => Math.round((p.usual * (p.workdays - days)) / p.workdays);
+  // Days short come off what the paycheck was going to be: worked out from hours, or the usual.
+  const base = p.estimate?.amount ?? p.usual;
+  const short = (days: number) => Math.round((base * (p.workdays - days)) / p.workdays);
 
   const save = async (amount: number | null) => {
     setBusy(true);
     setError(null);
     try {
       const { previous } = await send<{ previous: number | null }>("PUT", "/api/paychecks", { key: p.key, date: p.date, amount });
-      toast(amount === null ? `${formatShort(p.date)} paycheck is back to the usual ${dollars(p.usual)}` : `Planning on ${dollars(amount)} on ${formatShort(p.date)}`, {
+      toast(amount === null ? (p.estimate ? `${formatShort(p.date)} paycheck is back to your hours, about ${dollars(p.estimate.amount)}` : `${formatShort(p.date)} paycheck is back to the usual ${dollars(p.usual)}`) : `Planning on ${dollars(amount)} on ${formatShort(p.date)}`, {
         action: { label: "Undo", run: () => send("PUT", "/api/paychecks", { key: p.key, date: p.date, amount: previous }) },
       });
       setEditing(false);
@@ -251,14 +258,22 @@ function PaycheckRow({ paycheck: p }: { paycheck: BudgetPayload["paychecks"][num
           <span className="block font-bold">{formatShort(p.date)}</span>
           <span className="block truncate text-small text-ink-3">
             {p.name}
-            {p.adjusted ? `, usually ${dollars(p.usual)}` : ""}
+            {p.adjusted ? (p.estimate ? `, about ${dollars(p.estimate.amount)} from your hours` : `, usually ${dollars(p.usual)}`) : ""}
           </span>
         </span>
         <span className="flex shrink-0 items-center gap-2">
-          {p.received ? <Tag tone="mint">In</Tag> : p.adjusted ? <Tag tone="canary">Lighter</Tag> : <Tag>Expected</Tag>}
-          <span className="tabular font-bold">{dollarsExact(p.amount)}</span>
+          {p.received ? <Tag tone="mint">In</Tag> : p.adjusted ? <Tag tone="canary">{p.amount < (p.estimate?.amount ?? p.usual) ? "Lighter" : "Set by you"}</Tag> : p.source === "hours" ? <Tag tone="sky">From hours</Tag> : <Tag>Expected</Tag>}
+          <span className="tabular font-bold">
+            {p.source === "hours" ? "about " : ""}
+            {p.source === "hours" ? dollars(p.amount) : dollarsExact(p.amount)}
+          </span>
         </span>
       </div>
+      {p.source === "hours" && p.estimate && (
+        <p className="mt-1 text-small text-ink-3">
+          {p.estimate.weeks.map((w) => `${Number.isInteger(w.hours) ? w.hours : w.hours.toFixed(2).replace(/0$/, "")} h${w.usual ? " (usual)" : ""}`).join(" + ")} · {sureLine(p.estimate.points, p.estimate.within)}
+        </p>
+      )}
       {!p.received && !editing && (
         <div className="mt-2 flex flex-wrap gap-2">
           <Button size="sm" onClick={() => setEditing(true)}>
@@ -266,7 +281,7 @@ function PaycheckRow({ paycheck: p }: { paycheck: BudgetPayload["paychecks"][num
           </Button>
           {p.adjusted && (
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => save(null)}>
-              Back to usual
+              {p.estimate ? "Back to my hours" : "Back to usual"}
             </Button>
           )}
         </div>
@@ -865,6 +880,8 @@ function Budget() {
   };
   // A savings to-do opens from its row, or from Home's "Put $X toward…" (`?save=<goal>|<date>`).
   const savingKey = params.get("save");
+  // The weekly review's "Put in last week's hours" opens the Paychecks sheet (`?hours=1`).
+  const hoursLink = params.get("hours") === "1";
   const openSaving = (t: SavingTodo | null) => router.replace(t ? `/budget?save=${encodeURIComponent(`${t.goalId}|${t.date}`)}` : "/budget", { scroll: false });
 
   const header = (
@@ -1029,7 +1046,14 @@ function Budget() {
       <CategoryDialog row={openRow} data={data} onClose={() => open(null)} />
       <SavingTodoDialog data={data} todo={savingKey ? (data.savings.todos.find((t) => `${t.goalId}|${t.date}` === savingKey) ?? null) : null} onClose={() => openSaving(null)} />
       <SetupDialog data={data} open={setup} onClose={() => setSetup(false)} />
-      <PaychecksDialog data={data} open={paychecksOpen} onClose={() => setPaychecksOpen(false)} />
+      <PaychecksDialog
+        data={data}
+        open={paychecksOpen || (hoursLink && data.isCurrent)}
+        onClose={() => {
+          setPaychecksOpen(false);
+          if (hoursLink) router.replace("/budget", { scroll: false });
+        }}
+      />
       <SavingsDialog
         data={data}
         open={savingsOpen}
