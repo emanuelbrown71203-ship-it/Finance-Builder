@@ -6,7 +6,7 @@ import { isValidTimeZone, todayIn, type ISODate } from "@/lib/dates";
 import { hashPassword, passwordNeedsUpgrade, randomToken, sha256, verifyPassword } from "./crypto";
 import { demoToday, ensureDemo } from "./demo";
 import { HttpError } from "./errors";
-import { BAD_INVITE, redeemInvite } from "./partners";
+import { BAD_INVITE, canSee, redeemInvite } from "./partners";
 import { clientAddress, limitKey, strike, struckOut } from "./rate-limit";
 
 /** A session ends 30 days after sign-in at the latest, or after 14 days without being used. */
@@ -63,7 +63,7 @@ export async function getContext(request: Request): Promise<Ctx | null> {
   if (struckOut(db, "bad-session", from, 60, 60_000)) return null;
   const now = new Date();
   const [row] = await db
-    .select({ id: users.id, name: users.name, email: users.email, sessionId: sessions.id, lastSeenAt: sessions.lastSeenAt, authAt: sessions.authAt })
+    .select({ id: users.id, name: users.name, email: users.email, sessionId: sessions.id, lastSeenAt: sessions.lastSeenAt, authAt: sessions.authAt, viewingOwnerId: sessions.viewingOwnerId })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
     .where(and(eq(sessions.id, sha256(token)), gt(sessions.expiresAt, now), gt(sessions.lastSeenAt, new Date(now.getTime() - IDLE_DAYS * 86_400_000))))
@@ -77,6 +77,17 @@ export async function getContext(request: Request): Promise<Ctx | null> {
 
   const tz = request.headers.get("x-time-zone");
   const today = todayIn(tz && isValidTimeZone(tz) ? tz : DEFAULT_TIMEZONE);
+  // Looking at a partner's Passbook: only while they share it, checked on every request. Look only:
+  // the data is theirs, the person is this one, and only routes marked for it accept such a context.
+  if (row.viewingOwnerId) {
+    if (await canSee(db, row.id, row.viewingOwnerId)) {
+      const [owner] = await db.select({ id: users.id, name: users.name }).from(users).where(eq(users.id, row.viewingOwnerId)).limit(1);
+      if (owner) {
+        return { db, userId: owner.id, user: { id: owner.id, name: owner.name, email: "" }, today, demo: false, sessionId: row.sessionId, authAt: row.authAt, viewOnly: true, actor: { id: row.id, name: row.name, email: row.email } };
+      }
+    }
+    await db.update(sessions).set({ viewingOwnerId: null }).where(eq(sessions.id, row.sessionId));
+  }
   return { db, userId: row.id, user: { id: row.id, name: row.name, email: row.email }, today, demo: false, sessionId: row.sessionId, authAt: row.authAt };
 }
 

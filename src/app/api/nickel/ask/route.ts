@@ -24,4 +24,4 @@ export const GET = withUser(async (ctx, request) => {
     last = null;
   }
   return { answer: await askNickel(ctx, q, last) };
-});
+}, { view: true });

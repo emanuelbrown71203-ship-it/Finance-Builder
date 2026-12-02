@@ -73,18 +73,32 @@ export function assertFresh(ctx: Ctx) {
   throw new HttpError(403, "Confirm it’s you to continue.", { reauth: true });
 }
 
-/** Wraps a route handler that needs a signed-in person. */
-export function withUser<P = unknown>(handler: (ctx: Ctx, request: Request, params: P) => Promise<Response | object>, options?: { fresh?: boolean }) {
-  return async (request: Request, route: { params: Promise<P> }): Promise<Response> => {
+export const VIEW_ONLY = "View only. Switch back to your own Passbook to do that.";
+
+/**
+ * Wraps a route handler that needs a signed-in person.
+ *
+ * `view` decides whether a look-only context (someone looking at their partner's Passbook) may reach it:
+ * `true` for reads of that Passbook (GET only), `"any"` for routes that act only on the person signed in
+ * (switching back, their own partner settings). Without it, a look-only context is turned away, so a new
+ * route is closed to it by default. The choice is on the returned handler (`.view`), and a test checks
+ * every route against the list.
+ */
+export function withUser<P = unknown>(handler: (ctx: Ctx, request: Request, params: P) => Promise<Response | object>, options?: { fresh?: boolean; view?: true | "any" }) {
+  const route = async (request: Request, route: { params: Promise<P> }): Promise<Response> => {
     try {
       assertReady();
       assertSameOrigin(request);
       const ctx = await getContext(request);
       if (!ctx) return json({ error: "Sign in to continue." }, { status: 401 });
+      if (ctx.viewOnly) {
+        const reading = request.method === "GET" || request.method === "HEAD";
+        if (!(options?.view === "any" || (options?.view === true && reading))) return json({ error: VIEW_ONLY, viewOnly: true }, { status: 403 });
+      }
       if (options?.fresh) assertFresh(ctx);
       // A ceiling on how fast anything can be changed, per person and per address.
       if (request.method !== "GET" && request.method !== "HEAD") {
-        await limitKey("write", ctx.demo ? clientAddress(request) : ctx.userId, 240, 60_000);
+        await limitKey("write", ctx.demo ? clientAddress(request) : (ctx.actor?.id ?? ctx.userId), 240, 60_000);
       }
       // The person's own categories go with the request, so everything it does can name them.
       const result = await withCategories(await loadUserCategories(ctx), async () => handler(ctx, request, await route.params));
@@ -93,6 +107,7 @@ export function withUser<P = unknown>(handler: (ctx: Ctx, request: Request, para
       return failure(error);
     }
   };
+  return Object.assign(route, { view: options?.view });
 }
 
 /** Wraps a route handler that anyone may call (sign in, webhooks). */

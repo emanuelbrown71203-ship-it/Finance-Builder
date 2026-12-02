@@ -3,7 +3,7 @@ import { readBody, withUser } from "@/server/http";
 import { setRecurringOverride } from "@/server/mutations";
 import { getRecurring } from "@/server/queries";
 
-export const GET = withUser((ctx) => getRecurring(ctx));
+export const GET = withUser((ctx) => getRecurring(ctx), { view: true });
 
 const Body = z.object({
   key: z.string().min(1).max(200),

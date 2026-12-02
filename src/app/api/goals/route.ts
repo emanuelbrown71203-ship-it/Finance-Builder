@@ -3,7 +3,7 @@ import { readBody, withUser } from "@/server/http";
 import { createGoal } from "@/server/mutations";
 import { getGoals } from "@/server/queries";
 
-export const GET = withUser((ctx) => getGoals(ctx));
+export const GET = withUser((ctx) => getGoals(ctx), { view: true });
 
 const money = z.number().int().min(0).max(100_000_000_000);
 const Body = z.object({

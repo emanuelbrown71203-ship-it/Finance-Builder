@@ -10,4 +10,4 @@ export const GET = withUser(async (ctx) => {
     .where(eq(categoryRules.userId, ctx.userId))
     .orderBy(asc(categoryRules.merchantKey));
   return { rules };
-});
+}, { view: true });

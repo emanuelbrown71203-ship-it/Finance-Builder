@@ -3,7 +3,7 @@ import { readBody, withUser } from "@/server/http";
 import { createNameRule, getNames } from "@/server/names";
 
 /** Saved names, and bank text that could be clearer. */
-export const GET = withUser((ctx) => getNames(ctx));
+export const GET = withUser((ctx) => getNames(ctx), { view: true });
 
 const Body = z.object({
   /** A transaction to take the bank's text from: every charge like it gets the name. */

@@ -17,4 +17,4 @@ export const GET = withUser(async (ctx, request) => {
     limit: Math.min(200, Math.max(1, Number(p.get("limit")) || 60)),
     offset: Math.max(0, Number(p.get("offset")) || 0),
   });
-});
+}, { view: true });

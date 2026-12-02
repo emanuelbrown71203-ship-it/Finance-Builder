@@ -7,7 +7,7 @@ import { getBudget } from "@/server/queries";
 export const GET = withUser(async (ctx, request) => {
   const month = new URL(request.url).searchParams.get("month") ?? "";
   return getBudget(ctx, /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : monthOf(ctx.today));
-});
+}, { view: true });
 
 const Body = z.object({
   category: z.string().max(40),

@@ -8,6 +8,12 @@ process.env.APP_URL = "https://passbook.test";
 process.env.SIGNUP_CODE = "walnut-harbor-42";
 
 import { POST as signupRoute } from "@/app/api/auth/signup/route";
+import { GET as passkeysRoute } from "@/app/api/auth/passkeys/route";
+import { POST as goalsPost } from "@/app/api/goals/route";
+import { GET as meRoute } from "@/app/api/me/route";
+import { GET as overviewRoute } from "@/app/api/overview/route";
+import { GET as pushRoute } from "@/app/api/push/route";
+import { PUT as viewRoute } from "@/app/api/view/route";
 import { getDb, type DB } from "@/db";
 import { invites, items, sessions, shares, users } from "@/db/schema";
 import { getContext, signOutEverywhere, signUp, type Ctx } from "@/server/auth";
@@ -199,5 +205,53 @@ describe("signing up with an invite", () => {
     } finally {
       process.env.SIGNUP_CODE = saved;
     }
+  });
+});
+
+describe("the look-only view", () => {
+  const none = { params: Promise.resolve({}) };
+  const call = (ctx: Ctx, path: string, method = "GET", body?: unknown) =>
+    new Request(`${SITE}${path}`, { method, headers: { cookie: cookies.get(ctx.sessionId!)!.split(";")[0], origin: SITE, "content-type": "application/json", "x-forwarded-for": `198.51.100.${++n % 250}` }, body: body === undefined ? undefined : JSON.stringify(body) });
+
+  async function viewing() {
+    const owner = await account("Jordan");
+    const { token } = await createInvite(owner);
+    const partner = await account("Riley", token);
+    expect((await viewRoute(call(partner, "/api/view", "PUT", { partner: true }), none)).status).toBe(200);
+    return { owner, partner };
+  }
+
+  it("shows the partner's Passbook, read-only, to the person signed in", async () => {
+    const { owner, partner } = await viewing();
+    const ctx = await again(partner);
+    expect(ctx).toMatchObject({ viewOnly: true, userId: owner.userId, actor: { id: partner.userId } });
+    expect(ctx.user.email).toBe("");
+    const overview = await overviewRoute(call(partner, "/api/overview"), none);
+    expect(overview.status).toBe(200);
+    expect((await overview.json()).firstName).toBe("Jordan");
+    const me = await (await meRoute(call(partner, "/api/me"), none)).json();
+    expect(me.user.email).toBe("");
+    expect(me.viewing).toEqual({ name: "Jordan" });
+  });
+
+  it("changes nothing: writes and the owner's security screens are refused", async () => {
+    const { partner } = await viewing();
+    const write = await goalsPost(call(partner, "/api/goals", "POST", { name: "Sneaky", target: 100, saved: 0, monthlyContribution: 0, targetDate: null, accountId: null }), none);
+    expect(write.status).toBe(403);
+    expect(await write.json()).toMatchObject({ viewOnly: true });
+    expect((await passkeysRoute(call(partner, "/api/auth/passkeys"), none)).status).toBe(403);
+    expect((await pushRoute(call(partner, "/api/push"), none)).status).toBe(403);
+  });
+
+  it("ends on the very next request when the owner turns their switch off", async () => {
+    const { owner, partner } = await viewing();
+    await setShareOn(owner, false);
+    const ctx = await again(partner);
+    expect(ctx.viewOnly).toBeUndefined();
+    expect(ctx.userId).toBe(partner.userId);
+    const [row] = await db.select({ viewing: sessions.viewingOwnerId }).from(sessions).where(eq(sessions.id, partner.sessionId!));
+    expect(row.viewing).toBeNull();
+    // And can't be switched back on from her side.
+    expect((await viewRoute(call(partner, "/api/view", "PUT", { partner: true }), none)).status).toBe(403);
   });
 });

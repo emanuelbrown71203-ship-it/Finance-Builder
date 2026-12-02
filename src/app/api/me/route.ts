@@ -4,18 +4,24 @@ import { users } from "@/db/schema";
 import { SESSION_COOKIE, plaidConfig } from "@/lib/config";
 import type { Me } from "@/lib/types";
 import { HttpError, json, withUser } from "@/server/http";
+import { partnerState } from "@/server/partners";
 import { revokeAllForUser } from "@/server/plaid";
 
 export const GET = withUser(async (ctx): Promise<Me> => {
   const plaid = plaidConfig();
+  const partner = ctx.demo ? null : await partnerState(ctx);
   return {
-    user: { name: ctx.user.name, email: ctx.user.email },
+    // Looking at a partner's Passbook: their first name, never their email.
+    user: { name: ctx.user.name, email: ctx.viewOnly ? "" : ctx.user.email },
     demo: ctx.demo,
     today: ctx.today,
-    bankLinking: { available: !ctx.demo && plaid !== null, sandbox: plaid?.env === "sandbox" },
+    bankLinking: { available: !ctx.demo && !ctx.viewOnly && plaid !== null, sandbox: plaid?.env === "sandbox" },
     categories: [...customCategories()],
+    viewing: ctx.viewOnly ? { name: ctx.user.name.split(" ")[0] } : null,
+    // Whose Passbook this person can switch to (look only), while they share it.
+    partner: partner?.partner ? { name: partner.partner.name, theirs: partner.theirs } : null,
   };
-});
+}, { view: true });
 
 /**
  * Deletes the account and everything kept for it: bank connections are

@@ -19,6 +19,10 @@ export type Me = {
   bankLinking: { available: boolean; sandbox: boolean };
   /** Categories the person made themselves. */
   categories: UserCategory[];
+  /** Looking at a partner's Passbook (look only): whose. Null in the person's own. */
+  viewing?: { name: string } | null;
+  /** The person's partner, and whether they share their Passbook right now. */
+  partner?: { name: string; theirs: boolean } | null;
 };
 
 export type TxView = {

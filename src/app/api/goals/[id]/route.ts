@@ -4,7 +4,7 @@ import { deleteGoal, updateGoal } from "@/server/mutations";
 import { getGoal } from "@/server/queries";
 
 /** One goal's own screen: its plan, track, checkpoints, milestones and ideas. */
-export const GET = withUser<{ id: string }>(async (ctx, _request, { id }) => getGoal(ctx, id));
+export const GET = withUser<{ id: string }>(async (ctx, _request, { id }) => getGoal(ctx, id), { view: true });
 
 const money = z.number().int().min(0).max(100_000_000_000);
 const Body = z.object({
