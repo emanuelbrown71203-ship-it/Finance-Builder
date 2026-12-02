@@ -30,6 +30,8 @@ export const sessions = pgTable(
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).defaultNow().notNull(),
     /** When this person last proved who they are (password or passkey). Sensitive changes need it to be recent. */
     authAt: timestamp("auth_at", { withTimezone: true }).defaultNow().notNull(),
+    /** Whose Passbook this sign-in is looking at: a partner's (look only, while they allow it), or null for the person's own. */
+    viewingOwnerId: text("viewing_owner_id").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
   },
   (t) => [index("sessions_user_idx").on(t.userId)],
@@ -505,6 +507,45 @@ export const incomeAdjustments = pgTable(
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("income_adjustments_user_series_date_idx").on(t.userId, t.seriesKey, t.date)],
+);
+
+/**
+ * A one-time invite to make an account as the inviter's partner. Only a hash of its token is kept; the token
+ * itself is only ever in the link. Works once, for 24 hours, unless cancelled.
+ */
+export const invites = pgTable(
+  "invites",
+  {
+    id: text("id").primaryKey(),
+    ownerId: text("owner_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull().unique(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    /** The account it made. An account made from an invite can't make invites. */
+    usedBy: text("used_by").references(() => users.id, { onDelete: "set null" }),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("invites_owner_idx").on(t.ownerId), index("invites_used_by_idx").on(t.usedBy)],
+);
+
+/**
+ * Partners, one row per direction: whether the owner lets the viewer see their Passbook (look only), and
+ * whether the viewer wants the owner's notes on their phone. Only the owner changes `on`; only the viewer
+ * changes `notify`.
+ */
+export const shares = pgTable(
+  "shares",
+  {
+    id: text("id").primaryKey(),
+    ownerId: text("owner_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    viewerId: text("viewer_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    on: boolean("on").notNull(),
+    notify: boolean("notify").notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("shares_owner_viewer_idx").on(t.ownerId, t.viewerId), index("shares_viewer_idx").on(t.viewerId)],
 );
 
 /**

@@ -134,5 +134,17 @@ export const MIGRATION_STATEMENTS: string[] = [
   "ALTER TABLE \"pay_setup\" ADD CONSTRAINT \"pay_setup_user_id_users_id_fk\" FOREIGN KEY (\"user_id\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;",
   "ALTER TABLE \"work_hours\" ADD CONSTRAINT \"work_hours_user_id_users_id_fk\" FOREIGN KEY (\"user_id\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;",
   "CREATE UNIQUE INDEX \"pay_rates_user_week_idx\" ON \"pay_rates\" USING btree (\"user_id\",\"from_week\");",
-  "CREATE UNIQUE INDEX \"work_hours_user_week_idx\" ON \"work_hours\" USING btree (\"user_id\",\"week_start\");"
+  "CREATE UNIQUE INDEX \"work_hours_user_week_idx\" ON \"work_hours\" USING btree (\"user_id\",\"week_start\");",
+  "CREATE TABLE \"invites\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"owner_id\" text NOT NULL,\n\t\"token_hash\" text NOT NULL,\n\t\"expires_at\" timestamp with time zone NOT NULL,\n\t\"used_at\" timestamp with time zone,\n\t\"used_by\" text,\n\t\"cancelled_at\" timestamp with time zone,\n\t\"created_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\tCONSTRAINT \"invites_token_hash_unique\" UNIQUE(\"token_hash\")\n);",
+  "CREATE TABLE \"shares\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"owner_id\" text NOT NULL,\n\t\"viewer_id\" text NOT NULL,\n\t\"on\" boolean NOT NULL,\n\t\"notify\" boolean DEFAULT true NOT NULL,\n\t\"created_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\t\"updated_at\" timestamp with time zone DEFAULT now() NOT NULL\n);",
+  "ALTER TABLE \"sessions\" ADD COLUMN \"viewing_owner_id\" text;",
+  "ALTER TABLE \"invites\" ADD CONSTRAINT \"invites_owner_id_users_id_fk\" FOREIGN KEY (\"owner_id\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;",
+  "ALTER TABLE \"invites\" ADD CONSTRAINT \"invites_used_by_users_id_fk\" FOREIGN KEY (\"used_by\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE set null ON UPDATE no action;",
+  "ALTER TABLE \"shares\" ADD CONSTRAINT \"shares_owner_id_users_id_fk\" FOREIGN KEY (\"owner_id\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;",
+  "ALTER TABLE \"shares\" ADD CONSTRAINT \"shares_viewer_id_users_id_fk\" FOREIGN KEY (\"viewer_id\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;",
+  "CREATE INDEX \"invites_owner_idx\" ON \"invites\" USING btree (\"owner_id\");",
+  "CREATE INDEX \"invites_used_by_idx\" ON \"invites\" USING btree (\"used_by\");",
+  "CREATE UNIQUE INDEX \"shares_owner_viewer_idx\" ON \"shares\" USING btree (\"owner_id\",\"viewer_id\");",
+  "CREATE INDEX \"shares_viewer_idx\" ON \"shares\" USING btree (\"viewer_id\");",
+  "ALTER TABLE \"sessions\" ADD CONSTRAINT \"sessions_viewing_owner_id_users_id_fk\" FOREIGN KEY (\"viewing_owner_id\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE set null ON UPDATE no action;"
 ];
