@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { DEMO_USER_ID } from "@/lib/config";
 import { addDays, addMonths, dayOfMonth, daysInMonth, diffDays, monthEnd, monthOf, monthStart, weekday, type ISODate } from "@/lib/dates";
 import type { DB } from "./index";
-import { accounts, balanceSnapshots, budgets, goalDeposits, goals, holdings, items, playerWins, transactions, users } from "./schema";
+import { accounts, balanceSnapshots, budgets, goalDeposits, goals, holdings, items, payRates, paySetup, playerWins, transactions, users, workHours } from "./schema";
 
 /**
  * Sample household for demo mode: about 13 months of believable history
@@ -374,6 +374,14 @@ export async function seedDemo(db: DB, today: ISODate, now: Date = new Date()): 
   add("nospend", addDays(today, -5), null, 4);
   add("nospend", addDays(today, -3), null, 2);
   await db.insert(playerWins).values(won);
+
+  // Paid by the hour too: Sunday–Saturday weeks, each paycheck 6 days after its pay period ends, $44 an
+  // hour, and 40 hours in each of the last ten weeks (so every sample number stays as it was: a paycheck
+  // worked out from 40 + 40 hours is exactly the usual one). This week's box is left for the visitor.
+  const thisWeek = addDays(today, -weekday(today));
+  await db.insert(paySetup).values({ userId: DEMO_USER_ID, seriesKey: "in:halden studio payroll", weekStartDay: 0, gapDays: 6 });
+  await db.insert(payRates).values({ id: "demo-rate", userId: DEMO_USER_ID, fromWeek: addDays(thisWeek, -70), cents: 4400 });
+  await db.insert(workHours).values(Array.from({ length: 10 }, (_, i) => ({ id: `demo-hours-${i + 1}`, userId: DEMO_USER_ID, weekStart: addDays(thisWeek, -7 * (i + 1)), hundredths: 4000 })));
 }
 
 /** The next date (today or later) that falls on the given day of the month. */

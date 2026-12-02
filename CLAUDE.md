@@ -63,6 +63,16 @@ for it to be remembered and used whenever an app is built.
 - **A lighter paycheck re-plans the month.** On Budget, "Expected in this month" opens the month's
   paychecks; a coming one can be set to an amount or "1/2/3 days short" (`income_adjustments`, keyed by
   the paycheck's series and date), and the plan uses it (`buildMonthPlan`'s `incomeAdjust`), with Undo.
+- **Paychecks from hours** (the owner is paid by the hour): the only inputs are each week's hours and,
+  optionally, the hourly rate, never a dollar amount. Set up once in the Paychecks sheet (`pay_setup`: the
+  paycheck series, the work week's first day, the days from a pay period's end to payday), then each week's
+  hours (`work_hours`, hundredths) and rates from a week on (`pay_rates`). Take-home is **learned** from the
+  hours behind past paychecks, because the bank only shows what lands: take-home = keep × gross − fixed
+  (`src/lib/finance/paycheck-hours.ts`: a straight-line fit with 3+ spread paychecks, else the simple share;
+  overtime past 40 a week at 1.5×; the earliest rate covers earlier weeks; a week not in yet counts as usual
+  hours; "usually within $X" predicts each past paycheck from the others). A coming paycheck is planned at
+  the owner's own set amount, else the hours estimate, else the usual (`plannedIncome`). The weekly review
+  asks for last week's hours; Nickel answers "how much will my next paycheck be?". Logging a week is a win.
 - **Interest & fees** are totalled on Debt payoff (this month, 90 days, this year, by account:
   `feesAndInterest`); Nickel answers "how much interest have I paid?".
 - **Round-ups read as round-ups.** SoFi moves each purchase's spare change from checking into a vault,

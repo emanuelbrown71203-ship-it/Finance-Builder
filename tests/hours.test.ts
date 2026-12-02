@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUT as hoursRoute, DELETE as startOverRoute } from "@/app/api/hours/route";
 import { PUT as rateRoute } from "@/app/api/hours/rate/route";
 import { getDb, type DB } from "@/db";
@@ -35,12 +35,23 @@ beforeAll(async () => {
   db = await getDb();
   await seedDemo(db, today, new Date("2026-11-19T20:00:00Z"));
   ctx = { db, userId: DEMO_USER_ID, user: { id: DEMO_USER_ID, name: "Sam", email: "demo@passbook.local" }, today, demo: true };
-  await clearHoursRows();
+});
+
+describe("the sample household", () => {
+  it("comes paid by the hour, 40 hours a week, so its numbers stay as they were", async () => {
+    const b = await getBudget(ctx, "2026-11");
+    expect(b.hours).toMatchObject({ setup: { seriesKey: KEY, weekStartDay: 0, gapDays: 6 }, rate: { cents: 4400 }, usual: 40 });
+    expect(b.paychecks.find((p) => p.date === "2026-11-27")).toMatchObject({ source: "hours", amount: PAY });
+    // This week is left for the visitor to fill in.
+    expect(b.hours.weeks.find((w) => w.weekStart === "2026-11-15")?.hours).toBeNull();
+  });
 });
 
 const coming = async () => (await getBudget(ctx, "2026-11")).paychecks.find((p) => p.date === "2026-11-27")!;
 
 describe("coming paychecks planned from hours", () => {
+  beforeAll(clearHoursRows);
+
   it("without a setup, plans on the usual and offers the regular paycheck to set up", async () => {
     const b = await getBudget(ctx, "2026-11");
     incomeBefore = b.plan.income;
@@ -204,7 +215,14 @@ describe("the hours routes", () => {
   const realToday = demoToday();
   const week = weekStartOf(realToday, 0);
   let live: Ctx;
+  // The routes go by the sample household here, even when the suite runs against real Postgres in real-accounts mode.
+  const mode = process.env.DEMO_MODE;
+  afterAll(() => {
+    if (mode === undefined) delete process.env.DEMO_MODE;
+    else process.env.DEMO_MODE = mode;
+  });
   beforeAll(async () => {
+    process.env.DEMO_MODE = "1";
     await ensureDemo(db);
     live = { ...ctx, today: realToday };
     await setupHours(live, { seriesKey: KEY, weekStartDay: 0, gapDays: 6, rates: [], weeks: [] });
