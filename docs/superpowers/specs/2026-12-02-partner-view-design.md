@@ -1,9 +1,10 @@
-# Partner view: a one-time invite, their own Passbook, and a look-only view of yours (design)
+# Partner sharing: one invite, two Passbooks, each look-only to the other with an on/off switch (design)
 
-**Why.** The owner wants their partner in Passbook: with a sign-in of their own (never the owner's
-password), able to **see** the owner's money but **change nothing**, with their **own banks** too, and their
-phone getting **the same notifications** as the owner. Sign-up stays closed to everyone else (the owner's
-standing rule), so the way in is an invite only the owner can make.
+**Why.** The owner wants their partner in Passbook with a sign-in of her own (never the owner's password)
+and her own banks; each of them able to **see** the other's Passbook, look only, **change nothing**; each
+able to switch their own side **on or off quickly in Settings**; and phones getting the other's notes. The
+owner invites only her (anyone else would be the owner's call later). She must not be able to compromise
+the app in any way: her account is an ordinary, fully separate account plus a read-only window.
 
 ## Goals
 
@@ -13,8 +14,14 @@ standing rule), so the way in is an invite only the owner can make.
 - **Their own account.** The link opens sign-up (name, email, password; Face ID after), even though
   `SIGNUP_CODE` is empty. The invite is used up the moment the account is made. They link their own banks
   like anyone (each bank uses one of the Plaid plan's 10 bank logins).
-- **Look-only view.** A signed-in partner can switch between **My Passbook** and **<Owner>'s Passbook
-  (look only)**. In the look-only view every screen shows the owner's numbers (Home, Spending, Bills, Wealth,
+- **One partner, both ways.** The invite links the two accounts as partners (one partner per account). Each
+  side has a switch in Settings: **"Let <Name> see my Passbook"**. Off hides it from them at once; on shows it
+  again. The owner's side starts on (they invited her); hers starts off, and at the end of sign-up she's
+  asked "Let <Owner> see your Passbook too?" (she can change it any time). Turning a switch **on** asks
+  "confirm it's you" (Face ID or password) when the sign-in isn't fresh, because it opens a way into money
+  data; turning it **off** never asks.
+- **Look-only view.** Either partner, when the other's switch is on, can switch between **My Passbook** and
+  **<Name>'s Passbook (look only)**. In the look-only view every screen shows the owner's numbers (Home, Spending, Bills, Wealth,
   the weekly review, Nickel's answers), and **nothing can be changed**: the server refuses every change, and
   the screens say "View only" instead of offering edits where it's simple to (see "Left to the builder").
 - **Same notes as the owner.** The owner's notes (paycheck arrived, bill due tomorrow, budget close…) also
@@ -25,16 +32,18 @@ standing rule), so the way in is an invite only the owner can make.
   once (a look-only view open on their phone falls back to their own Passbook on its next request, and the
   owner's notes stop). The owner's phone gets a note when an invite is used ("<Name> joined and can see your
   Passbook"). It's one-way: the owner doesn't see the partner's money.
-- **Only the owner invites.** An account made from an invite can't make invites (so sign-up can't open up
-  person by person, and the owner decides who gets in, as before). *(Builder-check call.)*
+- **Only the owner invites, and only one partner.** An account made from an invite can't make invites, and
+  no one can invite while they have a partner (so sign-up can't open up person by person; the owner decides
+  who gets in, as before).
+- **Her banks can't use up the owner's plan.** An account made from an invite can link at most 3 bank logins
+  (the Plaid plan allows 10 in all, and removing one doesn't free its slot). *(Executor's call; the owner can
+  raise it.)*
 - **The partner's own Passbook is the same app as the owner's**, no-spend week included (the owner's
   choice); paychecks from hours stays off unless they set it up.
 
 ## Non-goals
 
 - Shared editing, roles beyond "look only", or more than look-only access to someone else's Passbook.
-- Sharing back (the partner letting the owner see theirs): an existing account accepting an invite is a new
-  way into someone's data and needs its own design. Not now.
 - Ending the partner's own account from the owner's side: Remove ends the view; their own account and banks
   stay theirs (they can delete it in Settings). If the owner wants it gone, they say so.
 - Seeing the owner's security settings: Face ID devices, the Claude link, the Apple Card tap link, the
@@ -67,10 +76,13 @@ standing rule), so the way in is an invite only the owner can make.
   token itself is only ever in the link), `expires_at` (24 h), `used_at`, `used_by` (fk users, set null),
   `cancelled_at`, `created_at`. At most three live per owner. An account appearing as some invite's
   `used_by` can't make invites.
-- `shares`: id, `owner_id`, `viewer_id` (both fk users, cascade), `notify` (boolean, default true: the
-  viewer gets the owner's notes), `removed_at` (Remove sets it; Undo clears it, only by the share's own id,
-  only within 10 minutes, only by its owner; a share with `removed_at` counts as gone everywhere),
-  `created_at`; unique (owner, viewer).
+- `shares`: one row per direction, made in pairs when the invite is used: id, `owner_id` (whose Passbook),
+  `viewer_id` (who may look), both fk users with cascade; `on` (the owner's switch; the inviter's row starts
+  true, the invitee's false until she says yes); `notify` (the viewer's choice to get the owner's notes,
+  default true); `created_at`, `updated_at`; unique (owner, viewer). Only a row's **owner** can change `on`;
+  only its **viewer** can change `notify`. A share that's off counts as gone everywhere (views, notes).
+- Ending the partnership ("Remove <Name>" in Settings, by either partner) deletes both rows; Undo isn't
+  offered for that (the switch is the quick way; removing is for good, and re-adding takes a new invite).
 - `sessions.viewing_owner_id` (nullable, fk users, set null): which Passbook this sign-in is looking at.
   Null is the person's own.
 
@@ -88,7 +100,7 @@ standing rule), so the way in is an invite only the owner can make.
 
 ### Whose data a request sees
 
-- `getContext` reads `viewing_owner_id`. When it's set **and** a share (owner → this user) still exists, the
+- `getContext` reads `viewing_owner_id`. When it's set **and** a share (owner → this user) exists and is on, the
   context is the owner's data, read-only: `ctx.userId` = the owner, `ctx.actor` = the signed-in person,
   `ctx.viewOnly` = true, `ctx.user.name` = the owner's first name. If the share is gone, the column is cleared
   and the context is their own.
@@ -130,11 +142,28 @@ standing rule), so the way in is an invite only the owner can make.
 - The partner's Settings → Notifications shows "<Name>'s Passbook notes: on/off" (the share's `notify`).
 - A note opens the screen in the owner's look-only view.
 
-### The owner's Settings
+### Settings (both partners)
 
-- "People who can see your Passbook": each viewer's first name and since when, with **Remove** (fresh
-  "confirm it's you" not needed to remove; Undo puts the share back within the toast's few seconds), and
-  the invite button with any live invite ("Invite made 2 h ago · Cancel").
+- **Partner** section: with no partner, the owner sees "Invite your partner" (and any live invite: "Invite
+  made 2 h ago · Cancel"); an invited account never sees an invite button. With a partner: "<Name>", the
+  switch **"Let <Name> see my Passbook"** (on/off, Undo in the toast), **"<Name>'s notes on this phone"** (the
+  share's `notify`), and **Remove <Name>** at the bottom.
+- The sample household shows the section with "This comes with your own account".
+
+### Security, in one place
+
+- Her account is an ordinary account: every query is limited to `ctx.userId`, so nothing of the owner's is
+  reachable except through the look-only window, and the window is read-only by construction: a look-only
+  context reaches only GET handlers on an explicit list, and a test walks every route file and fails if any
+  route other than that list accepts a look-only context, so a route added later is closed by default.
+- She can't: make invites, link more than 3 banks, change the owner's switch, see the owner's security
+  settings or email, act through Nickel's instructions or the Claude connector in the owner's Passbook, or
+  earn XP or write anything there. Her own Claude link and tap link reach only her own data (as for anyone).
+- Rate limits: invite checks and sign-up with an invite share the sign-up limits; making invites (3 a day) and
+  switching (60 an hour) have their own.
+- Re-run `sec2.js` and `sec-push.js` with new checks (invite reuse/expiry/guessing, look-only refusals on
+  every write and every account route, switch-off taking effect on the next request, notes stopping), then an
+  independent review aimed at "can the partner's account do anything it shouldn't?" before publishing.
 
 ### Sign out everywhere and a new password
 
