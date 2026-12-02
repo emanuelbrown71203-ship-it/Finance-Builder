@@ -3,6 +3,7 @@ import { z } from "zod";
 import { items } from "@/db/schema";
 import { plaidConfig } from "@/lib/config";
 import { HttpError, readBody, withUser } from "@/server/http";
+import { assertCanLinkBank } from "@/server/partners";
 import { exchangePublicToken, syncItem } from "@/server/plaid";
 
 const Body = z.object({
@@ -21,6 +22,7 @@ export const POST = withUser(async (ctx, request) => {
     const [own] = await ctx.db.select({ id: items.id }).from(items).where(and(eq(items.id, body.repairedInstitutionId), eq(items.userId, ctx.userId))).limit(1);
     if (!own) throw new HttpError(404, "That connection wasn’t found.");
   }
+  if (!body.repairedInstitutionId) await assertCanLinkBank(ctx);
   const itemId = body.repairedInstitutionId ?? (await exchangePublicToken(ctx.db, ctx.userId, body.publicToken, body.institution));
   await syncItem(ctx.db, itemId);
   return { ok: true };

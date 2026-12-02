@@ -1,11 +1,12 @@
-import { and, eq, gt, lt, ne } from "drizzle-orm";
+import { and, eq, gt, isNull, lt, ne } from "drizzle-orm";
 import { getDb, type DB } from "@/db";
-import { connectorTokens, pushSubscriptions, sessions, tapKeys, users } from "@/db/schema";
+import { connectorTokens, invites, pushSubscriptions, sessions, tapKeys, users } from "@/db/schema";
 import { DEFAULT_TIMEZONE, DEMO_USER_ID, SESSION_COOKIE, isDemoMode } from "@/lib/config";
 import { isValidTimeZone, todayIn, type ISODate } from "@/lib/dates";
 import { hashPassword, passwordNeedsUpgrade, randomToken, sha256, verifyPassword } from "./crypto";
 import { demoToday, ensureDemo } from "./demo";
 import { HttpError } from "./errors";
+import { BAD_INVITE, redeemInvite } from "./partners";
 import { clientAddress, limitKey, strike, struckOut } from "./rate-limit";
 
 /** A session ends 30 days after sign-in at the latest, or after 14 days without being used. */
@@ -23,6 +24,12 @@ export type Ctx = {
   sessionId?: string;
   /** When this person last proved who they are on this session. */
   authAt?: Date;
+  /**
+   * Looking at a partner's Passbook (look only): `userId` and `user` are the partner whose data is shown,
+   * `actor` is the person signed in. Only routes marked for it accept such a context; none of them change anything.
+   */
+  viewOnly?: boolean;
+  actor?: { id: string; name: string; email: string };
 };
 
 function readCookie(request: Request, name: string): string | null {
@@ -93,11 +100,17 @@ export async function startSession(db: DB, userId: string): Promise<string> {
  */
 export async function signOutEverywhere(ctx: Ctx): Promise<string> {
   await ctx.db.delete(sessions).where(eq(sessions.userId, ctx.userId));
+  await cancelLiveInvites(ctx);
   await ctx.db.delete(connectorTokens).where(eq(connectorTokens.userId, ctx.userId));
   await ctx.db.delete(tapKeys).where(eq(tapKeys.userId, ctx.userId));
   // A lost phone stops showing notifications too. Devices still signed in turn theirs back on by themselves.
   await ctx.db.delete(pushSubscriptions).where(eq(pushSubscriptions.userId, ctx.userId));
   return sessionCookie("", 0);
+}
+
+/** Invites not used yet stop working (someone who had the password may have made them). A partner already linked stays. */
+async function cancelLiveInvites(ctx: Ctx): Promise<void> {
+  await ctx.db.update(invites).set({ cancelledAt: new Date() }).where(and(eq(invites.ownerId, ctx.userId), isNull(invites.usedAt), isNull(invites.cancelledAt)));
 }
 
 /** Checks the password of the person already signed in. Limited, so a borrowed phone can't be used to guess it. */
@@ -126,6 +139,7 @@ export async function changePassword(ctx: Ctx, current: string, next: string): P
   // A password is changed when someone else may have had it. Whatever they set up while they did goes too.
   await ctx.db.delete(connectorTokens).where(eq(connectorTokens.userId, ctx.userId));
   await ctx.db.delete(tapKeys).where(eq(tapKeys.userId, ctx.userId));
+  await cancelLiveInvites(ctx);
   // The other devices' notifications ended with their sign-ins; this one keeps its own.
   await ctx.db.update(sessions).set({ authAt: new Date() }).where(eq(sessions.id, ctx.sessionId));
 }
@@ -149,7 +163,11 @@ export function passwordProblem(password: string, email: string, name: string): 
 
 export type AuthResult = { ok: true; cookie: string } | { ok: false; error: string };
 
-export async function signUp(input: { email: string; name: string; password: string }): Promise<AuthResult> {
+/**
+ * Makes an account. With an invite, the account is made and the invite used in one transaction, linking the
+ * two as partners; a bad invite makes nothing. (Whether sign-up is allowed at all is the route's call.)
+ */
+export async function signUp(input: { email: string; name: string; password: string; invite?: string }): Promise<AuthResult> {
   const db = await getDb();
   const email = input.email.trim().toLowerCase();
   const [existing] = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
@@ -157,7 +175,19 @@ export async function signUp(input: { email: string; name: string; password: str
   const problem = passwordProblem(input.password, email, input.name);
   if (problem) return { ok: false, error: problem };
   const id = crypto.randomUUID();
-  await db.insert(users).values({ id, email, name: input.name.trim(), passwordHash: await hashPassword(input.password) });
+  const passwordHash = await hashPassword(input.password);
+  try {
+    await db.transaction(async (tx) => {
+      await tx.insert(users).values({ id, email, name: input.name.trim(), passwordHash });
+      if (input.invite !== undefined) await redeemInvite(tx, input.invite, id);
+    });
+  } catch (error) {
+    if (error instanceof HttpError && error.message === BAD_INVITE) return { ok: false, error: BAD_INVITE };
+    // Two sign-ups with the same email at once: the second loses the race.
+    const [taken] = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
+    if (taken) return { ok: false, error: "An account with that email already exists. Sign in instead." };
+    throw error;
+  }
   return { ok: true, cookie: await startSession(db, id) };
 }
 
