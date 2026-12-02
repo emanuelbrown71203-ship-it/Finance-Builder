@@ -7,6 +7,7 @@ import { GAME_URL } from "@/components/game/game";
 import { LevelBlock, XpBar } from "@/components/game/level";
 import { Sprite, type SpriteId } from "@/components/game/sprites";
 import { weekId } from "@/components/recap";
+import { PartnerRow } from "@/components/partner";
 import { PageHeader, Sheet, Skeleton, Tag } from "@/components/ui";
 import { useApi } from "@/components/use-api";
 import type { GamePayload } from "@/lib/game/progress";
@@ -67,7 +68,7 @@ export default function YouPage() {
 
   return (
     <>
-      <PageHeader title={me && !me.demo ? me.user.name.split(" ")[0] : "You"} />
+      <PageHeader title={me && !me.demo ? (me.viewing ? `${me.viewing.name}` : me.user.name.split(" ")[0]) : "You"} />
       <div className="grid max-w-2xl grid-cols-1 gap-4">
         {game ? (
           <Sheet>
@@ -113,13 +114,14 @@ export default function YouPage() {
           <Skeleton className="h-64 rounded-sheet" />
         )}
 
+        <PartnerRow me={me} />
         <Sheet>
           <ul>
             <Row href="/categories" icon={Shapes} title="Categories" detail="Make your own, like Car or Tools" />
             <Row href="/recap" icon={CalendarCheck} title="Weekly review" detail="Last week in money, the week ahead, and a quick check-in" badge={recapNew ? <Tag tone="sky">New</Tag> : undefined} />
             <Row href="/accounts" icon={Landmark} title="Accounts" detail={banks > 0 ? `${banks} ${banks === 1 ? "bank" : "banks"} linked` : "Link a bank, card or lender"} />
             <Row href="/transactions/names" icon={PencilLine} title="Names" detail="Charges you’ve renamed, and bank code to tidy" />
-            <Row href="/settings/activity" icon={History} title="Activity" detail="What Nickel and Claude changed for you, with Undo" />
+            {!me?.viewing && <Row href="/settings/activity" icon={History} title="Activity" detail="What Nickel and Claude changed for you, with Undo" />}
             <Row href="/settings" icon={Settings} title="Settings" detail="Light or dark, Nickel, sounds, Face ID, Claude, your account" />
           </ul>
         </Sheet>

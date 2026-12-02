@@ -64,6 +64,9 @@ export function useApi<T>(url: string | null, options?: SWRConfiguration<T, ApiE
   return useSWR<T, ApiError>(url, (u: string) => request<T>(u), { keepPreviousData: true, revalidateOnFocus: true, ...options });
 }
 
+/** Re-reads every screen’s data. */
+export const refreshAll = () => globalMutate((key) => typeof key === "string" && key.startsWith("/api/"));
+
 /** Sends a change, then refreshes every screen’s data so numbers agree. */
 export async function send<T = { ok: true }>(method: "POST" | "PUT" | "PATCH" | "DELETE", url: string, body?: unknown): Promise<T> {
   const init = { method, body: body === undefined ? undefined : JSON.stringify(body) };

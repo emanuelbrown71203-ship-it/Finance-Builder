@@ -4,7 +4,7 @@ import { nickelReact } from "./nickel/store";
 import { ArrowDown, Check, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "./ui";
-import { send } from "./use-api";
+import { refreshAll, send } from "./use-api";
 
 /*
  * Pull down at the top of any screen to refresh, the same as in the owner's
@@ -47,7 +47,9 @@ let followUps: ReturnType<typeof setTimeout>[] = [];
  * minute and a half (without asking the banks again).
  */
 export async function syncNow(): Promise<void> {
+  // Looking at a partner's Passbook, their banks aren't asked (it's look only): the screens just re-read.
   const result = await send<{ ok: true; refreshing?: boolean }>("POST", "/api/sync").catch(() => null);
+  if (!result) await refreshAll();
   if (!result?.refreshing) return;
   toast("Asked your banks for anything new. It can take a minute to come in.");
   for (const t of followUps) clearTimeout(t);

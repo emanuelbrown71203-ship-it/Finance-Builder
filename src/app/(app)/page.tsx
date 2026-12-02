@@ -8,6 +8,7 @@ import { BudgetBar, available } from "@/components/budget";
 import { CategoryIcon } from "@/components/category-icon";
 import { GAME_URL } from "@/components/game/game";
 import { LevelBlock } from "@/components/game/level";
+import { PartnerRow } from "@/components/partner";
 import { LinkBankButton } from "@/components/link-bank";
 import { LiveStatus } from "@/components/shell";
 import { markRecapSeen, weekId } from "@/components/recap";
@@ -209,6 +210,18 @@ function Budgets({ data }: { data: Overview }) {
 }
 
 function Welcome() {
+  const { data: me } = useApi<Me>("/api/me");
+  // Looking at a partner's Passbook that has no bank yet: nothing to link from here.
+  if (me?.viewing) {
+    return (
+      <>
+        <PageHeader title={`${me.viewing.name}’s Passbook`} />
+        <Sheet className="mx-auto max-w-xl">
+          <p className="text-ink-2">{me.viewing.name} hasn’t linked a bank yet, so there’s nothing to see here yet.</p>
+        </Sheet>
+      </>
+    );
+  }
   return (
     <>
       <PageHeader title="Welcome" />
@@ -219,6 +232,11 @@ function Welcome() {
           <LinkBankButton />
         </div>
       </Sheet>
+      {me?.partner?.theirs && (
+        <div className="mx-auto mt-4 max-w-xl">
+          <PartnerRow me={me} />
+        </div>
+      )}
     </>
   );
 }

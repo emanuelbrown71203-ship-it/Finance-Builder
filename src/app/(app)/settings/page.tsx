@@ -2,6 +2,7 @@
 
 import { KeyRound, LogOut } from "lucide-react";
 import { useState } from "react";
+import { PartnerSection, switchView } from "@/components/partner";
 import { NotificationsSection, forgetThisDevice } from "@/components/push";
 import { ChangePasswordDialog } from "@/components/reauth";
 import { CelebrationsRow, ClaudeSection, NickelSection, PasskeySection, RulesSection, SoundsRow, TasksSection } from "@/components/settings-sections";
@@ -38,6 +39,23 @@ export default function SettingsPage() {
     await send("DELETE", "/api/me").then(leave, (e) => toast(e instanceof Error ? e.message : "Couldn’t do that. Try again.", { tone: "error" }));
   };
 
+  // Looking at a partner's Passbook: their settings aren't theirs to show here, and nothing can be changed.
+  if (me?.viewing) {
+    return (
+      <>
+        <PageHeader title="Settings" back={{ href: "/you", label: "You" }} />
+        <div className="grid max-w-2xl grid-cols-1 gap-4">
+          <Sheet>
+            <SheetHeader title={`${me.viewing.name}’s Passbook`} hint="You’re looking, not changing. Your own settings are in your own Passbook." />
+            <Button className="w-full" variant="primary" onClick={() => void switchView(false, "/settings")}>
+              Back to my Passbook
+            </Button>
+          </Sheet>
+        </div>
+      </>
+    );
+  }
+
   return (
     <>
       <PageHeader title="Settings" back={{ href: "/you", label: "You" }} />
@@ -59,6 +77,7 @@ export default function SettingsPage() {
           <SoundsRow />
         </Sheet>
 
+        <PartnerSection demo={me?.demo ?? true} />
         <NotificationsSection />
         <NickelSection />
         <PasskeySection demo={me?.demo ?? true} />

@@ -9,6 +9,7 @@ import { diffDays } from "@/lib/dates";
 import type { Me, Overview } from "@/lib/types";
 import { Celebrations } from "./celebrate";
 import { GAME_URL, GameWatcher } from "./game/game";
+import { ViewBanner } from "./partner";
 import { LevelChip } from "./game/level";
 import type { GamePayload } from "@/lib/game/progress";
 import { SECTIONS, sectionFor, under } from "./nav";
@@ -140,7 +141,7 @@ export function Shell({ children }: { children: ReactNode }) {
             );
           })}
         </nav>
-        {me && <p className="truncate px-2.5 text-small text-ink-3">Signed in as {me.user.name}</p>}
+        {me && <p className="truncate px-2.5 text-small text-ink-3">{me.viewing ? `Looking at ${me.viewing.name}’s Passbook` : `Signed in as ${me.user.name}`}</p>}
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -150,6 +151,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
 
         <main id="main" className={cx(current.color, "flex-1 px-4 pb-[calc(96px+var(--nickel-space,0px)+env(safe-area-inset-bottom))] sm:px-6 lg:px-8 lg:pb-[calc(48px+var(--nickel-space,0px))]")}>
+          <ViewBanner me={me} />
           {children}
         </main>
       </div>
