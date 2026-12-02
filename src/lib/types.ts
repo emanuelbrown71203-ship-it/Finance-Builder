@@ -368,6 +368,8 @@ export type RecapPayload = {
     unsorted: number;
     /** Last month's leftover, ready to put in savings. */
     leftover: number | null;
+    /** Paid by the hour: last week (its first day) and whether its hours are in. Null when hours aren't set up. */
+    hours: { lastWeek: ISODate; done: boolean } | null;
     /** This week's review is done (its XP is in). */
     reviewed: boolean;
   } | null;

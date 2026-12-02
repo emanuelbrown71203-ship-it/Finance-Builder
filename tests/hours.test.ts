@@ -10,7 +10,8 @@ import { weekStartOf } from "@/lib/finance/paycheck-hours";
 import { demoToday, ensureDemo } from "@/server/demo";
 import type { Ctx } from "@/server/auth";
 import { clearHours, setPaycheck, setPayRate, setupHours, setWeekHours } from "@/server/mutations";
-import { getBudget } from "@/server/queries";
+import { askNickel } from "@/server/nickel";
+import { getBudget, getRecap } from "@/server/queries";
 
 /*
  * Paychecks from hours, on the sample household: paid $2,846.32 every other Friday (Oct 30, Nov 13, Nov 27).
@@ -178,6 +179,22 @@ describe("saving hours, the setup and the rate", () => {
     await clearHours(ctx);
     expect((await db.select().from(workHours).where(eq(workHours.userId, "hours-other")))[0]?.hundredths).toBe(1000);
     await db.delete(users).where(eq(users.id, "hours-other"));
+  });
+});
+
+describe("the weekly review and Nickel", () => {
+  beforeAll(() => setupHours(ctx, { seriesKey: KEY, weekStartDay: 0, gapDays: 6, rates: [{ fromWeek: "2026-10-25", cents: 4500 }], weeks: [{ weekStart: "2026-10-25", hours: 40 }, { weekStart: "2026-11-01", hours: 40 }] }));
+
+  it("asks for last week's hours in the check-in until they're in", async () => {
+    // Today is Thu Nov 19: last week started Sun Nov 8.
+    expect((await getRecap(ctx)).ahead!.hours).toEqual({ lastWeek: "2026-11-08", done: false });
+    await setWeekHours(ctx, "2026-11-08", 32);
+    expect((await getRecap(ctx)).ahead!.hours).toEqual({ lastWeek: "2026-11-08", done: true });
+  });
+
+  it("has Nickel say what the next paycheck should be, from the hours", async () => {
+    const answer = await askNickel(ctx, "how much will my next paycheck be?");
+    expect(answer?.text).toMatch(/^About \$[\d,.]+ on Nov 27, from your hours \(32 and 40 usual\)\.$/);
   });
 });
 

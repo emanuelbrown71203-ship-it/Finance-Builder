@@ -1384,6 +1384,14 @@ async function weekAhead(ctx: Ctx, bundle: RecurringBundle): Promise<NonNullable
     noSpend: ns && ns.phase !== "done" ? { start: ns.start, end: ns.end, phase: ns.phase } : null,
     unsorted: Number(unsorted),
     leftover: ns && ns.phase === "done" && ns.leftover > 0 ? ns.leftover : null,
+    hours: lastWeekHours(bundle, ctx.today),
     reviewed: !!done,
   };
+}
+
+/** Paid by the hour: last week, and whether its hours are in. */
+function lastWeekHours(bundle: RecurringBundle, today: ISODate): { lastWeek: ISODate; done: boolean } | null {
+  if (!bundle.hours) return null;
+  const lastWeek = addDays(weekStartOf(today, bundle.hours.setup.weekStartDay), -7);
+  return { lastWeek, done: bundle.hours.weeks.some((w) => w.weekStart === lastWeek) };
 }

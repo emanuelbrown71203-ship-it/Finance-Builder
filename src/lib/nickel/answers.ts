@@ -43,6 +43,8 @@ export type Snapshot = {
   month?: { billsPaid: number; everyday: number; billsDue: number; saving: number };
   /** This month's savings to-dos (one per goal per paycheck): planned, put aside, and what's still to do. */
   saving?: { planned: number; saved: number; toDo: number; todos: { goalName: string; date: ISODate; remaining: number; status: string }[] };
+  /** The next paycheck still to come: what it's planned at, and the hours behind it when it's worked out from hours. */
+  nextPaycheck?: { date: ISODate; amount: number; source: "hours" | "set" | "usual"; hours: { hours: number; usual: boolean }[] | null } | null;
 };
 
 export type Verdict = "yes" | "wait" | "no";
@@ -413,6 +415,17 @@ export function answerQuestion(question: string, s: Snapshot, last?: LastVerdict
     const inGoals = s.goals.reduce((sum, g) => sum + g.saved, 0);
     const goals = s.goals.length ? ` Your goals have ${money(inGoals)} put toward them.` : " No savings goals yet: tell me “new goal” to start one.";
     return { text: `${money(s.savings)} in savings accounts.${goals}`, href: "/savings", link: "See savings" };
+  }
+
+  // How much the next paycheck will be (from hours, an amount the owner set, or the usual).
+  if (s.nextPaycheck && /\b(how much|how big|what)\b.*\b(next|coming|upcoming) (paycheck|pay check)\b|\bhow much (will|is|does) (my )?(next )?(paycheck|pay check)\b/.test(q)) {
+    const p = s.nextPaycheck;
+    if (p.source === "set") return { text: `${money(p.amount)} on ${formatShort(p.date)}, the amount you set for it.`, href: "/budget", link: "See paychecks" };
+    if (p.source === "hours" && p.hours) {
+      const hours = p.hours.map((h) => `${Number.isInteger(h.hours) ? h.hours : h.hours.toFixed(2).replace(/0$/, "")}${h.usual ? " usual" : ""}`).join(" and ");
+      return { text: `About ${money(p.amount)} on ${formatShort(p.date)}, from your hours (${hours}).`, href: "/budget?hours=1", link: "See your hours" };
+    }
+    return { text: `About ${money(p.amount)} on ${formatShort(p.date)}, your usual paycheck.`, href: "/budget", link: "See paychecks" };
   }
 
   // Payday.

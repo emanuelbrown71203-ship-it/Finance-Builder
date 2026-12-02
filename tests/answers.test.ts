@@ -312,3 +312,24 @@ describe("savings, each paycheck", () => {
     expect((answerQuestion("can I put aside $300", { ...snap, cash: 30_000 }) as Answer).text).toMatch(/^Not from checking right now/);
   });
 });
+
+describe("the next paycheck, worked out from hours", () => {
+  const withPay = (nextPaycheck: Snapshot["nextPaycheck"]) => (q: string) => answerQuestion(q, { ...snap, nextPaycheck }) as Answer;
+
+  it("says what the next paycheck should be, and the hours behind it", () => {
+    const ask = withPay({ date: "2026-11-27", amount: 101_200, source: "hours", hours: [{ hours: 34, usual: false }, { hours: 37, usual: true }] });
+    expect(ask("how much will my next paycheck be?").text).toBe("About $1,012 on Nov 27, from your hours (34 and 37 usual).");
+    expect(ask("what's my next paycheck").text).toBe("About $1,012 on Nov 27, from your hours (34 and 37 usual).");
+    expect(ask("how much is my paycheck").text).toMatch(/^About \$1,012 on Nov 27/);
+  });
+
+  it("says when it's the usual, or an amount the owner set", () => {
+    expect(withPay({ date: "2026-11-27", amount: 284_632, source: "usual", hours: null })("how much will my next paycheck be").text).toBe("About $2,846.32 on Nov 27, your usual paycheck.");
+    expect(withPay({ date: "2026-11-27", amount: 200_000, source: "set", hours: null })("how much will my next paycheck be").text).toBe("$2,000 on Nov 27, the amount you set for it.");
+  });
+
+  it("still answers when payday is", () => {
+    const ask = withPay({ date: "2026-11-27", amount: 101_200, source: "hours", hours: [{ hours: 34, usual: false }, { hours: 37, usual: false }] });
+    expect(ask("when is payday?").text).toBe("Next payday looks like Nov 27, in 6 days.");
+  });
+});

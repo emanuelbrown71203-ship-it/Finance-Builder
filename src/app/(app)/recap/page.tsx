@@ -85,7 +85,10 @@ function CheckIn({ ahead }: { ahead: NonNullable<RecapPayload["ahead"]> }) {
     { key: "bills", href: "/bills", title: ahead.bills.length > 0 ? `Check the ${ahead.bills.length} ${ahead.bills.length === 1 ? "bill" : "bills"} due this week` : "No bills due this week", done: ahead.bills.length === 0 },
     { key: "sort", href: "/transactions?category=other", title: ahead.unsorted > 0 ? `Sort ${ahead.unsorted} ${ahead.unsorted === 1 ? "charge" : "charges"} in Everything else` : "Everything’s sorted", done: ahead.unsorted === 0 },
     { key: "budgets", href: "/budget", title: ahead.budgetsOver.length + ahead.budgetsHeading.length > 0 ? "Look at the budgets heading over" : "Budgets are on track", done: ahead.budgetsOver.length + ahead.budgetsHeading.length === 0 },
-    { key: "pay", href: "/budget", title: ahead.paychecks.length > 0 ? "Missed any work? Set a lighter paycheck" : "No paycheck this week", done: ahead.paychecks.length === 0 },
+    // Paid by the hour: last week's hours, so the coming paycheck is worked out from them.
+    ahead.hours
+      ? { key: "hours", href: "/budget?hours=1", title: ahead.hours.done ? "Last week’s hours are in" : "Put in last week’s hours", done: ahead.hours.done }
+      : { key: "pay", href: "/budget", title: ahead.paychecks.length > 0 ? "Missed any work? Set a lighter paycheck" : "No paycheck this week", done: ahead.paychecks.length === 0 },
     ...(ahead.leftover ? [{ key: "save", href: "/", title: `Put last month’s ${dollars(ahead.leftover)} in savings`, done: false }] : []),
   ];
   const finish = async () => {
