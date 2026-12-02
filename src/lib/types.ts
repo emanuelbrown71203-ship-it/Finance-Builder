@@ -1,3 +1,4 @@
+import type { HoursEstimate, PayRate, WeekStartDay } from "./finance/paycheck-hours";
 import type { SavingsView } from "@/server/queries";
 import type { NameSource } from "./finance/names";
 import type { UserCategory } from "./categories";
@@ -209,7 +210,35 @@ export type BudgetPlanView = {
 };
 
 /** One paycheck in a month: came in, or still expected (at the usual, or what the owner said it'll be). */
-export type Paycheck = { key: string; name: string; date: ISODate; amount: number; usual: number; received: boolean; adjusted: boolean; /** Working days a paycheck covers (10 for every two weeks), for "2 days short". */ workdays: number };
+export type Paycheck = {
+  key: string;
+  name: string;
+  date: ISODate;
+  amount: number;
+  usual: number;
+  received: boolean;
+  adjusted: boolean;
+  /** Working days a paycheck covers (10 for every two weeks), for "2 days short". */
+  workdays: number;
+  /** Where the amount comes from: it came in, the owner set it, worked out from hours, or the usual. */
+  source: "in" | "set" | "hours" | "usual";
+  /** The estimate from hours, when there is one (kept even when the owner's own amount wins). */
+  estimate: HoursEstimate | null;
+};
+
+/** Paychecks worked out from hours: the setup, the rate, the weeks to fill in, and what's been learned. */
+export type HoursPayload = {
+  setup: { seriesKey: string; seriesName: string; weekStartDay: WeekStartDay; gapDays: number } | null;
+  rate: PayRate | null;
+  usual: number | null;
+  model: { points: number; within: number | null; unit: "dollars" | "hours" } | null;
+  /** Weeks that have started, behind paychecks still to come. */
+  weeks: { weekStart: ISODate; hours: number | null; payday: ISODate }[];
+  /** Both weeks behind each of the latest paychecks that came in, newest paycheck first. */
+  earlier: { weekStart: ISODate; hours: number | null; payday: ISODate }[];
+  /** For setting up: the regular paycheck and its latest paychecks in, newest first. */
+  candidate: { seriesKey: string; seriesName: string; paychecks: { date: ISODate; amount: number }[] } | null;
+};
 
 export type BudgetPayload = {
   month: string;
@@ -235,6 +264,7 @@ export type BudgetPayload = {
   savings: { goals: GoalView[]; putAside: number } & SavingsView;
   /** The month's paychecks, in and still expected; an expected one can be set lighter. */
   paychecks: Paycheck[];
+  hours: HoursPayload;
   /** This month and later ones: the month split at each payday, with a forecast of spending. */
   ahead: MonthAhead | null;
 };

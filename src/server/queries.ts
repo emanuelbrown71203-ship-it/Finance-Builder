@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, gte, ilike, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
-import { accounts, balanceSnapshots, budgets, debtPlans, goalDeposits, goals, holdings, incomeAdjustments, items, playerWins, recurringOverrides, savingMarks, transactions, userSettings, type Account } from "@/db/schema";
+import { accounts, balanceSnapshots, budgets, debtPlans, goalDeposits, goals, holdings, incomeAdjustments, items, payRates, paySetup, playerWins, recurringOverrides, savingMarks, transactions, userSettings, workHours, type Account } from "@/db/schema";
 import { category, isNecessity } from "@/lib/categories";
 import { DEFAULT_TIMEZONE } from "@/lib/config";
 import { addDays, addMonths, addMonthsToMonth, dayOfMonth, daysInMonth, diffDays, eachDay, formatDistance, formatShort, monthEnd, monthName, monthOf, monthStart, todayIn, weekday, type ISODate } from "@/lib/dates";
@@ -12,6 +12,7 @@ import { payoffPlan, payoffOrder, recentMonthlyPaydown, type Debt, type Strategy
 import { noSpendWeek, noSpendWeekOf } from "@/lib/finance/nospend";
 import { overdueSaving, savingHabit, savingTodos, savingTotals, type PutIn, type SavingGoal, type SavingHabit, type SavingMark, type SavingTodo, type SavingTotals } from "@/lib/finance/savings";
 import { monthAhead, spendingShape, type MonthAhead } from "@/lib/finance/forecast";
+import { estimatePaycheck, learnPay, payWeeks, rateFor, usualHours, weekStartOf, type HoursEstimate, type PayModel, type PayRate, type PaySetup, type WeekStartDay, type WorkWeek } from "@/lib/finance/paycheck-hours";
 import { FREQUENCY_LABEL, detectRecurring, monthlyEquivalent, seriesKeyFor, upcomingBetween, type RecurringKind } from "@/lib/finance/recurring";
 import { cancelHelp, isKnownSubscription } from "@/lib/finance/subscriptions";
 import { isRoundUp, roundUpName, type Namer } from "@/lib/finance/names";
@@ -37,6 +38,7 @@ import type {
   NetWorthPoint,
   Overview,
   PaidBill,
+  HoursPayload,
   Paycheck,
   RecurringPayload,
   RecurringView,
@@ -205,6 +207,17 @@ type RecurringBundle = {
   possible: PossibleSubscription[];
   /** What the owner expects particular coming paychecks to be ("this one's lighter"), keyed "seriesKey|date". */
   incomeAdjust: Map<string, number>;
+  /** Paychecks worked out from hours, once set up: what's learned and each coming paycheck's estimate ("seriesKey|date"). */
+  hours: {
+    setup: PaySetup;
+    seriesName: string | null;
+    rates: PayRate[];
+    weeks: WorkWeek[];
+    model: PayModel | null;
+    /** The series' coming paydays (late ones included), soonest first. */
+    upcoming: ISODate[];
+    estimates: Map<string, HoursEstimate>;
+  } | null;
 };
 
 /** Where to cancel: the bank's text finds well-known services best; otherwise search by the name the owner sees. */
@@ -214,7 +227,7 @@ function helpFor(bankName: string, shown: string) {
 }
 
 async function loadRecurring(ctx: Ctx): Promise<RecurringBundle> {
-  const [raw, overrides, accountList, nameFor, added, adjustments] = await Promise.all([
+  const [raw, overrides, accountList, nameFor, added, adjustments, [setupRow], rateRows, hourRows] = await Promise.all([
     // Two years back, so a charge that only comes once a year is seen twice.
     analysisRows(ctx, addMonths(ctx.today, -26)),
     ctx.db.select().from(recurringOverrides).where(eq(recurringOverrides.userId, ctx.userId)),
@@ -222,6 +235,9 @@ async function loadRecurring(ctx: Ctx): Promise<RecurringBundle> {
     loadNamer(ctx),
     listManualBills(ctx),
     ctx.db.select({ seriesKey: incomeAdjustments.seriesKey, date: incomeAdjustments.date, amount: incomeAdjustments.amount }).from(incomeAdjustments).where(and(eq(incomeAdjustments.userId, ctx.userId), gte(incomeAdjustments.date, addDays(ctx.today, -45)))),
+    ctx.db.select().from(paySetup).where(eq(paySetup.userId, ctx.userId)).limit(1),
+    ctx.db.select({ fromWeek: payRates.fromWeek, cents: payRates.cents }).from(payRates).where(eq(payRates.userId, ctx.userId)),
+    ctx.db.select({ weekStart: workHours.weekStart, hundredths: workHours.hundredths }).from(workHours).where(and(eq(workHours.userId, ctx.userId), gte(workHours.weekStart, addDays(ctx.today, -400)))),
   ]);
   const overrideByKey = new Map(overrides.map((o) => [o.seriesKey, o]));
   const ownName = new Map(raw.map((t) => [t.id, t.customName]));
@@ -295,7 +311,76 @@ async function loadRecurring(ctx: Ctx): Promise<RecurringBundle> {
     const share = t.amount < 0 ? shareFor.get(seriesKeyFor(t.name, t.amount)) : undefined;
     return { ...t, name: nameFor(t).name, ...(share !== undefined ? { amount: Math.round(t.amount * share) } : {}) };
   });
-  return { series, history, accounts: accountList, possible: [...possible.values()], incomeAdjust: new Map(adjustments.map((a) => [`${a.seriesKey}|${a.date}`, a.amount])) };
+  return {
+    series,
+    history,
+    accounts: accountList,
+    possible: [...possible.values()],
+    incomeAdjust: new Map(adjustments.map((a) => [`${a.seriesKey}|${a.date}`, a.amount])),
+    hours: setupRow ? hoursState(series, { seriesKey: setupRow.seriesKey, weekStartDay: setupRow.weekStartDay as WeekStartDay, gapDays: setupRow.gapDays }, rateRows, hourRows, ctx.today) : null,
+  };
+}
+
+/** What's learned from the hours behind past paychecks, and each coming paycheck's estimate. */
+function hoursState(series: RecurringView[], setup: PaySetup, rates: PayRate[], rows: { weekStart: string; hundredths: number }[], today: ISODate): NonNullable<RecurringBundle["hours"]> {
+  const s = series.find((x) => x.key === setup.seriesKey && x.kind === "income");
+  const weeks = rows.map((r) => ({ weekStart: r.weekStart, hours: r.hundredths / 100 }));
+  const model = s ? learnPay({ setup, paychecks: s.history, weeks, rates }) : null;
+  const upcoming = s ? upcomingBetween(s, addDays(today, -10), addDays(today, 120)) : [];
+  const estimates = new Map<string, HoursEstimate>();
+  if (s && model) {
+    for (const date of upcoming) {
+      const e = estimatePaycheck({ date, setup, model, weeks, rates });
+      if (e) estimates.set(`${s.key}|${date}`, e);
+    }
+  }
+  return { setup, seriesName: s?.name ?? null, rates, weeks, model, upcoming, estimates };
+}
+
+/** What each coming paycheck is planned at: worked out from hours, unless the owner set their own amount. */
+function plannedIncome(bundle: RecurringBundle): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const [key, e] of bundle.hours?.estimates ?? []) out.set(key, e.amount);
+  for (const [key, amount] of bundle.incomeAdjust) out.set(key, amount);
+  return out;
+}
+
+/** The regular paycheck: the active income series with the most paychecks (interest and dividends aside). */
+function regularPaycheck(bundle: RecurringBundle): RecurringView | null {
+  const pay = bundle.series.filter((s) => s.kind === "income" && s.active && !/\b(interest|dividends?)\b/i.test(`${s.name} ${s.bankName}`));
+  return pay.sort((a, b) => b.history.length - a.history.length)[0] ?? null;
+}
+
+/** Paychecks from hours for the Paychecks sheet: the setup, the weeks to fill in, or what to set up from. */
+function hoursPayload(bundle: RecurringBundle, today: ISODate): HoursPayload {
+  const h = bundle.hours;
+  if (!h) {
+    const s = regularPaycheck(bundle);
+    const paychecks = s ? [...s.history].filter((x) => x.amount > 0).sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 3).map((x) => ({ date: x.date, amount: x.amount })) : [];
+    return { setup: null, rate: null, usual: null, model: null, weeks: [], earlier: [], candidate: s && paychecks.length > 0 ? { seriesKey: s.key, seriesName: s.name, paychecks } : null };
+  }
+  const entered = new Map(h.weeks.map((w) => [w.weekStart, w.hours]));
+  const weeks: HoursPayload["weeks"] = [];
+  for (const payday of h.upcoming) {
+    for (const weekStart of payWeeks(payday, h.setup)) {
+      if (weekStart <= today && !weeks.some((w) => w.weekStart === weekStart)) weeks.push({ weekStart, hours: entered.get(weekStart) ?? null, payday });
+    }
+  }
+  const s = bundle.series.find((x) => x.key === h.setup.seriesKey);
+  const received = (s?.history ?? []).filter((x) => x.amount > 0).sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 6);
+  const earlier = received.flatMap((p) => payWeeks(p.date, h.setup).map((weekStart) => ({ weekStart, hours: entered.get(weekStart) ?? null, payday: p.date })));
+  const thisWeek = weekStartOf(today, h.setup.weekStartDay);
+  const cents = rateFor(thisWeek, h.rates);
+  const current = cents === null ? null : ([...h.rates].filter((r) => r.fromWeek <= thisWeek).sort((a, b) => (a.fromWeek < b.fromWeek ? 1 : -1))[0] ?? [...h.rates].sort((a, b) => (a.fromWeek < b.fromWeek ? -1 : 1))[0]);
+  return {
+    setup: { ...h.setup, seriesName: h.seriesName ?? "Paycheck" },
+    rate: current ? { fromWeek: current.fromWeek, cents: current.cents } : null,
+    usual: usualHours(h.weeks),
+    model: h.model ? { points: h.model.points, within: h.model.within, unit: h.model.unit } : null,
+    weeks: weeks.sort((a, b) => (a.weekStart < b.weekStart ? -1 : 1)),
+    earlier,
+    candidate: null,
+  };
 }
 
 /**
@@ -481,11 +566,12 @@ function paychecksFor(bundle: RecurringBundle, month: string, today: ISODate): P
     // Interest and dividends come on their own; they're money in, but not a paycheck to set lighter.
     if (s.kind !== "income" || /\b(interest|dividends?)\b/i.test(`${s.name} ${s.bankName}`)) continue;
     const workdays = s.frequency === "weekly" ? 5 : s.frequency === "monthly" ? 22 : 10;
-    for (const h of s.history) if (h.amount > 0 && monthOf(h.date) === month) out.push({ key: s.key, name: s.name, date: h.date, amount: h.amount, usual: s.amount, received: true, adjusted: false, workdays });
+    for (const h of s.history) if (h.amount > 0 && monthOf(h.date) === month) out.push({ key: s.key, name: s.name, date: h.date, amount: h.amount, usual: s.amount, received: true, adjusted: false, workdays, source: "in", estimate: null });
     if (!s.active || today > end) continue;
     for (const date of upcomingBetween(s, lateFrom, end)) {
       const set = bundle.incomeAdjust.get(`${s.key}|${date}`);
-      out.push({ key: s.key, name: s.name, date, amount: set ?? s.amount, usual: s.amount, received: false, adjusted: set !== undefined, workdays });
+      const estimate = bundle.hours?.estimates.get(`${s.key}|${date}`) ?? null;
+      out.push({ key: s.key, name: s.name, date, amount: set ?? estimate?.amount ?? s.amount, usual: s.amount, received: false, adjusted: set !== undefined, workdays, source: set !== undefined ? "set" : estimate ? "hours" : "usual", estimate });
     }
   }
   return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
@@ -524,7 +610,7 @@ function usualIncome(history: { date: string; amount: number; category: string }
 function budgetFor(ctx: Ctx, bundle: RecurringBundle, limits: Limit[], goalList: GoalView[], month: string) {
   const billIds = billIdsOf(bundle);
   const rows = categoryBudgets({ month, today: ctx.today, history: bundle.history, billIds, limits });
-  const monthPlan = buildMonthPlan({ month, today: ctx.today, transactions: bundle.history.filter((t) => monthOf(t.date) === month), recurring: plannedSeries(bundle), savingsPlanned: savingPlanned(bundle, goalList, month, ctx.today), billIds, usualIncome: usualIncome(bundle.history, month), incomeAdjust: bundle.incomeAdjust });
+  const monthPlan = buildMonthPlan({ month, today: ctx.today, transactions: bundle.history.filter((t) => monthOf(t.date) === month), recurring: plannedSeries(bundle), savingsPlanned: savingPlanned(bundle, goalList, month, ctx.today), billIds, usualIncome: usualIncome(bundle.history, month), incomeAdjust: plannedIncome(bundle) });
   const plan = {
     ...budgetPlan({ income: monthPlan.incomeExpected, bills: monthPlan.billsExpected, saving: monthPlan.savingsPlanned, rows }),
     everydaySpent: monthPlan.everydaySpent,
@@ -574,6 +660,7 @@ export async function getBudget(ctx: Ctx, month: string): Promise<BudgetPayload>
     // Saving is part of the budget: the goals' monthly amounts are set aside first, and what's gone in this month.
     savings: { goals: goalList, putAside: deposits.filter((d) => monthOf(d.date) === month).reduce((s, d) => s + d.amount, 0), ...(await savingsFor(ctx, bundle, goalList, month)) },
     paychecks: paychecksFor(bundle, month, ctx.today),
+    hours: hoursPayload(bundle, ctx.today),
     // The month ahead (this month and later ones): split at each payday, with a forecast of spending.
     ahead: month >= monthOf(ctx.today) ? aheadFor(bundle, month, monthPlan) : null,
   };
