@@ -23,12 +23,20 @@ standing rule), so the way in is an invite only the owner can make.
   their own settings, as for anyone. The partner can turn the owner's notes off for themselves.
 - **The owner stays in control.** Settings lists who can see their Passbook, with **Remove**: access ends at
   once (a look-only view open on their phone falls back to their own Passbook on its next request, and the
-  owner's notes stop). Every account has the same Invite, so the partner could share back the same way; it's
-  one-way unless they do.
+  owner's notes stop). The owner's phone gets a note when an invite is used ("<Name> joined and can see your
+  Passbook"). It's one-way: the owner doesn't see the partner's money.
+- **Only the owner invites.** An account made from an invite can't make invites (so sign-up can't open up
+  person by person, and the owner decides who gets in, as before). *(Builder-check call.)*
+- **The partner's own Passbook is the same app as the owner's**, no-spend week included (the owner's
+  choice); paychecks from hours stays off unless they set it up.
 
 ## Non-goals
 
 - Shared editing, roles beyond "look only", or more than look-only access to someone else's Passbook.
+- Sharing back (the partner letting the owner see theirs): an existing account accepting an invite is a new
+  way into someone's data and needs its own design. Not now.
+- Ending the partner's own account from the owner's side: Remove ends the view; their own account and banks
+  stay theirs (they can delete it in Settings). If the owner wants it gone, they say so.
 - Seeing the owner's security settings: Face ID devices, the Claude link, the Apple Card tap link, the
   owner's notification devices, the activity list's Undo, or the owner's email. (The look-only view shows the
   owner's first name.)
@@ -57,17 +65,21 @@ standing rule), so the way in is an invite only the owner can make.
 
 - `invites`: id, `owner_id` (fk users, cascade), `token_hash` (SHA-256 of a 32-byte random token; the
   token itself is only ever in the link), `expires_at` (24 h), `used_at`, `used_by` (fk users, set null),
-  `created_at`. At most a few live per owner.
+  `cancelled_at`, `created_at`. At most three live per owner. An account appearing as some invite's
+  `used_by` can't make invites.
 - `shares`: id, `owner_id`, `viewer_id` (both fk users, cascade), `notify` (boolean, default true: the
-  viewer gets the owner's notes), `created_at`; unique (owner, viewer).
+  viewer gets the owner's notes), `removed_at` (Remove sets it; Undo clears it, only by the share's own id,
+  only within 10 minutes, only by its owner; a share with `removed_at` counts as gone everywhere),
+  `created_at`; unique (owner, viewer).
 - `sessions.viewing_owner_id` (nullable, fk users, set null): which Passbook this sign-in is looking at.
   Null is the person's own.
 
 ### Signing up with an invite
 
-- The invite link is `/signup?invite=<token>`. The sign-up page checks it (a new `GET /api/invites/<token>`
-  that says only "valid, from <first name>" or "not valid", rate limited per address) and shows "<Name> invited
-  you" with the form; without a valid invite, sign-up stays "New accounts are closed".
+- The invite link is `/signup#invite=<token>`: the token is in the part of the address browsers never send,
+  so it never reaches a server log. The sign-up page reads it and checks it with `POST /api/invites/check`
+  (body `{ token }`; says only "valid, from <first name>" or "not valid"; rate limited per address) and shows
+  "<Name> invited you" with the form; without a valid invite, sign-up stays "New accounts are closed".
 - `POST /api/auth/signup` accepts `invite` as well as `code`: a valid, unused, unexpired invite allows the
   account, and in one transaction the invite is marked used and a share (owner → new user) is made. The same
   rate limits as today apply (`signup`, and the global `signup-attempt` limit counts invite attempts too).
@@ -86,6 +98,9 @@ standing rule), so the way in is an invite only the owner can make.
   bills/recurring, accounts, net worth, investments, debt, goals, recap, game read, categories read, nickel
   ask/tips, me). Never marked: auth routes, passkeys, password, connector, tap link, push devices, activity,
   import, plaid, sync, hours writes, anything that changes something.
+- The read routes include every GET a screen in the owner's Passbook uses (also `/api/goals/[id]`,
+  `/api/names`, `/api/rules`), found by listing every route file; the plan lists them one by one.
+- `/api/me` in a look-only context gives the owner's first name and categories, never the owner's email.
 - `withUser`'s write ceiling and the categories scope use `ctx.userId` as now; in a look-only context the
   write ceiling never applies (no writes reach a handler).
 - Nickel in a look-only view answers questions; "Tell me what to do" and any instruction answer "I can only
@@ -99,14 +114,17 @@ standing rule), so the way in is an invite only the owner can make.
   can see someone else's: **My Passbook** / **<Name>'s Passbook (look only)**. In look-only view a slim
   banner under each title says "Looking at <Name>'s Passbook · Switch back", and the bottom tab bar's You
   tab shows a small eye.
-- A brand-new partner with no banks lands in the owner's view the first time (their own Passbook is empty).
+- A brand-new partner lands in **their own** Passbook (so Face ID setup, notifications and linking their
+  banks work as for anyone), with a card on Home: "See <Name>'s Passbook (look only)". *(Builder-check call.)*
 
 ### Notes to the partner's phone
 
 - After the owner's notes are worked out (`afterSync`, the morning run), each note is also delivered to the
   devices of every viewer with a share whose `notify` is on, with the title prefixed by the owner's first
   name ("Sam's Passbook: …") and the owner's "Show amounts" setting applied. "Each note goes out once" keeps
-  working per recipient (the `notifications_sent` key includes the device owner). Quiet hours follow the
+  working per recipient: the partner's copy is recorded under the partner with its own key
+  ("shared:<owner>:<ref>"), so it never collides with the partner's own notes (their own weekly review, say).
+  The owner's notes are worked out even when the owner has no devices, as long as a viewer wants them. Quiet hours follow the
   owner's time zone as now. The partner's own devices are theirs; their sessions, idle rules and removal work
   as today.
 - The partner's Settings → Notifications shows "<Name>'s Passbook notes: on/off" (the share's `notify`).
@@ -117,6 +135,14 @@ standing rule), so the way in is an invite only the owner can make.
 - "People who can see your Passbook": each viewer's first name and since when, with **Remove** (fresh
   "confirm it's you" not needed to remove; Undo puts the share back within the toast's few seconds), and
   the invite button with any live invite ("Invite made 2 h ago · Cancel").
+
+### Sign out everywhere and a new password
+
+- Both cancel the person's live invites (as they switch off the Claude link and the tap link today: whatever
+  someone holding the password set up goes too). Shares stay, so the real partner isn't cut off; anyone who
+  joined by invite is listed in Settings, and the owner was sent a note when they joined, so an unknown
+  name can be removed. *(Builder-check call.)*
+- A viewer's own sign out everywhere ends their sessions as usual (and with them any look-only view).
 
 ## Rules carried over
 
