@@ -13,7 +13,7 @@ import { send, useApi } from "./use-api";
  */
 
 type PartnerState = {
-  partner: { name: string } | null;
+  partner: { name: string; email?: string; since?: string } | null;
   sharing: boolean;
   theirs: boolean;
   notify: boolean;
@@ -95,6 +95,12 @@ export function PartnerSection({ demo }: { demo: boolean }) {
           <p className="flex items-center gap-2 font-bold">
             <Heart size={18} aria-hidden className="text-accent-text" /> {data.partner.name}
           </p>
+          {data.partner.email && (
+            <p className="mt-0.5 break-all text-small text-ink-3">
+              {data.partner.email}
+              {data.partner.since ? `, joined ${new Date(data.partner.since).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}` : ""}. Not who you invited? Remove them.
+            </p>
+          )}
           <div className="mt-3 flex min-h-12 items-center justify-between gap-4 border-t border-line-soft pt-3">
             <div>
               <p className="font-bold">Let {data.partner.name} see my Passbook</p>

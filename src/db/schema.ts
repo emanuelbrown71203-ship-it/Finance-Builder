@@ -1,4 +1,4 @@
-import { bigint, boolean, doublePrecision, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { bigint, boolean, doublePrecision, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 
 /**
  * Conventions
@@ -16,6 +16,11 @@ export const users = pgTable("users", {
   email: text("email").notNull().unique(),
   name: text("name").notNull(),
   passwordHash: text("password_hash"),
+  /** Made from a partner's invite: who invited them (null once that account is gone), and when. Such an account can't invite, and links at most three banks. */
+  invitedBy: text("invited_by").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+  invitedAt: timestamp("invited_at", { withTimezone: true }),
+  /** Banks this account has ever linked (never goes down: removing a bank doesn't free its slot on the bank-data plan). */
+  banksLinked: integer("banks_linked").notNull().default(0),
   createdAt: createdAt(),
 });
 
@@ -545,7 +550,8 @@ export const shares = pgTable(
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (t) => [uniqueIndex("shares_owner_viewer_idx").on(t.ownerId, t.viewerId), index("shares_viewer_idx").on(t.viewerId)],
+  // One partner each: at most one share out of and one into any account.
+  (t) => [uniqueIndex("shares_owner_viewer_idx").on(t.ownerId, t.viewerId), uniqueIndex("shares_owner_one_idx").on(t.ownerId), uniqueIndex("shares_viewer_one_idx").on(t.viewerId)],
 );
 
 /**

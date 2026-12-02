@@ -257,7 +257,9 @@ for it to be remembered and used whenever an app is built.
   the site is built. Don't reopen sign-up any other way.
 - **Partners** (the owner and their partner, invited only by the owner): one invite links two accounts
   (`invites`: a 32-byte token kept only as a hash, 24 h, single use, carried after `#` in `/signup#invite=`;
-  an account made from an invite can't invite, no one with a partner can, and it links at most 3 banks). Each
+  an account made from an invite can't invite, no one with a partner can, and it links at most 3 banks ever:
+  `users.invited_at` marks it for good and `users.banks_linked` never goes down, claimed in one statement
+  before each new bank (`claimBankSlot`); one partner each is enforced by unique indexes on `shares`). Each
   has their own Passbook, and each decides in Settings whether the other may see theirs (`shares`, one row per
   direction: only its owner flips `on`, and turning it on needs a fresh "confirm it's you"; only its viewer
   flips `notify`). A sign-in can look at the partner's Passbook (`sessions.viewing_owner_id`, re-checked against
@@ -267,7 +269,9 @@ for it to be remembered and used whenever an app is built.
   `tests/routes-view.test.ts` walks every route, so a new route is closed to it by default. Never mark a route
   that writes, or that shows security settings (passkeys, devices, connector, tap link, activity). The
   partner's phone gets the owner's notes named as theirs (`sharedNote`, recorded as `shared:<owner>:<ref>`);
-  the owner hears when an invite is used. Sign out everywhere and a new password cancel unused invites.
+  the owner hears when an invite is used (at night, with the morning's first note) and sees the partner's email
+  and join date in Settings. Sign out everywhere and a new password cancel unused invites and switch the
+  person's sharing off (one tap with "confirm it's you" turns it back on).
 - **Vercel Authentication stays off for the live address** (the project's protection covers only
   previews and per-deployment URLs). Plaid's webhook, the Apple Card tap link and the Claude connector
   have to reach the app from outside, and with the wall on, bank updates (and so notifications) only

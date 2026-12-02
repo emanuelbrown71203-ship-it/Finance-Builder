@@ -1,6 +1,6 @@
-import { and, count, eq, gt, isNull, or } from "drizzle-orm";
+import { and, count, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
 import { getDb, type DB } from "@/db";
-import { invites, items, sessions, shares, users } from "@/db/schema";
+import { invites, sessions, shares, users } from "@/db/schema";
 import type { Ctx } from "./auth";
 import { randomToken, sha256 } from "./crypto";
 import { HttpError } from "./errors";
@@ -22,9 +22,10 @@ export const BAD_INVITE = "This invite can’t be used.";
 /** The person signed in (in a look-only view, `ctx.userId` is whose Passbook is shown; this is who's looking). */
 export const personOf = (ctx: Ctx): string => ctx.actor?.id ?? ctx.userId;
 
+/** Made from an invite: kept on the account itself, so it holds even after the inviter's account is gone. */
 async function wasInvited(db: DB, userId: string): Promise<boolean> {
-  const [row] = await db.select({ id: invites.id }).from(invites).where(eq(invites.usedBy, userId)).limit(1);
-  return !!row;
+  const [row] = await db.select({ invitedAt: users.invitedAt }).from(users).where(eq(users.id, userId)).limit(1);
+  return !!row?.invitedAt;
 }
 
 async function partnerIdOf(db: DB, userId: string): Promise<string | null> {
@@ -92,10 +93,18 @@ export async function redeemInvite(tx: Tx, token: string, newUserId: string): Pr
   if (!claimed) throw new HttpError(400, BAD_INVITE);
   const [taken] = await tx.select({ id: shares.id }).from(shares).where(or(eq(shares.ownerId, claimed.ownerId), eq(shares.viewerId, claimed.ownerId))).limit(1);
   if (taken) throw new HttpError(400, BAD_INVITE);
-  await tx.insert(shares).values([
-    { id: crypto.randomUUID(), ownerId: claimed.ownerId, viewerId: newUserId, on: true },
-    { id: crypto.randomUUID(), ownerId: newUserId, viewerId: claimed.ownerId, on: false },
-  ]);
+  try {
+    // One partner each is also enforced by the database (one share out of, and one into, any account).
+    await tx.insert(shares).values([
+      { id: crypto.randomUUID(), ownerId: claimed.ownerId, viewerId: newUserId, on: true },
+      { id: crypto.randomUUID(), ownerId: newUserId, viewerId: claimed.ownerId, on: false },
+    ]);
+  } catch (error) {
+    const e = error as { code?: string; cause?: { code?: string } };
+    if ((e?.code ?? e?.cause?.code) === "23505") throw new HttpError(400, BAD_INVITE);
+    throw error;
+  }
+  await tx.update(users).set({ invitedBy: claimed.ownerId, invitedAt: now }).where(eq(users.id, newUserId));
   // The inviter's other invites can't be used now: one partner each.
   await tx.update(invites).set({ cancelledAt: now }).where(and(eq(invites.ownerId, claimed.ownerId), live(now)));
 }
@@ -111,7 +120,8 @@ export async function canSee(db: DB, viewerId: string, ownerId: string): Promise
 }
 
 export type PartnerState = {
-  partner: { name: string } | null;
+  /** The partner; to the one who invited them, also their email and when they joined (so a stranger stands out). */
+  partner: { name: string; email?: string; since?: string } | null;
   /** I let my partner see my Passbook. */
   sharing: boolean;
   /** My partner lets me see theirs. */
@@ -129,12 +139,14 @@ export async function partnerState(ctx: Ctx): Promise<PartnerState> {
   const pending = partnerId || invited ? [] : await ctx.db.select({ id: invites.id, createdAt: invites.createdAt, expiresAt: invites.expiresAt }).from(invites).where(and(eq(invites.ownerId, me), live(new Date())));
   if (!partnerId) return { partner: null, sharing: false, theirs: false, notify: false, canInvite: !invited && !ctx.demo, invited, invites: pending.map((i) => ({ id: i.id, createdAt: i.createdAt.toISOString(), expiresAt: i.expiresAt.toISOString() })) };
   const [[other], rows] = await Promise.all([
-    ctx.db.select({ name: users.name }).from(users).where(eq(users.id, partnerId)).limit(1),
+    ctx.db.select({ name: users.name, email: users.email, invitedAt: users.invitedAt }).from(users).where(eq(users.id, partnerId)).limit(1),
     ctx.db.select().from(shares).where(or(and(eq(shares.ownerId, me), eq(shares.viewerId, partnerId)), and(eq(shares.ownerId, partnerId), eq(shares.viewerId, me)))),
   ]);
   const mine = rows.find((r) => r.ownerId === me);
   const theirs = rows.find((r) => r.ownerId === partnerId);
-  return { partner: { name: (other?.name ?? "Your partner").split(" ")[0] }, sharing: !!mine?.on, theirs: !!theirs?.on, notify: !!theirs?.notify, canInvite: false, invited, invites: [] };
+  const name = (other?.name ?? "Your partner").split(" ")[0];
+  const shown = invited ? { name } : { name, email: other?.email, since: (other?.invitedAt ?? mine?.createdAt)?.toISOString() };
+  return { partner: shown, sharing: !!mine?.on, theirs: !!theirs?.on, notify: !!theirs?.notify, canInvite: false, invited, invites: [] };
 }
 
 /** My switch: whether my partner may look at my Passbook. Turning it on needs a fresh "confirm it's you". */
@@ -178,10 +190,27 @@ export async function viewablePartner(ctx: Ctx): Promise<string | null> {
   return partnerId && (await canSee(ctx.db, me, partnerId)) ? partnerId : null;
 }
 
-/** An account made from an invite links at most three banks: the bank-data plan is the owner's. */
+const BANK_LIMIT_TEXT = "Accounts made from an invite can link up to three banks.";
+
+/**
+ * Before starting to link a new bank: an account made from an invite links at most three, ever (removing one
+ * doesn't free its slot on the bank-data plan, which is the owner's), and asks for a link at most 10 times a day.
+ */
 export async function assertCanLinkBank(ctx: Ctx): Promise<void> {
   const me = personOf(ctx);
-  if (!(await wasInvited(ctx.db, me))) return;
-  const [{ banks }] = await ctx.db.select({ banks: count() }).from(items).where(eq(items.userId, me));
-  if (Number(banks) >= INVITED_BANK_LIMIT) throw new HttpError(400, "Accounts made from an invite can link up to three banks.");
+  const [row] = await ctx.db.select({ invitedAt: users.invitedAt, banksLinked: users.banksLinked }).from(users).where(eq(users.id, me)).limit(1);
+  if (!row?.invitedAt) return;
+  if (row.banksLinked >= INVITED_BANK_LIMIT) throw new HttpError(400, BANK_LIMIT_TEXT);
+  await limitKey("link-bank", me, 10, 86_400_000);
+}
+
+/** Counts a new bank before it's linked, in one statement, so several at once can't slip past the limit. */
+export async function claimBankSlot(ctx: Ctx): Promise<void> {
+  const me = personOf(ctx);
+  const [row] = await ctx.db
+    .update(users)
+    .set({ banksLinked: sql`${users.banksLinked} + 1` })
+    .where(and(eq(users.id, me), or(isNull(users.invitedAt), lt(users.banksLinked, INVITED_BANK_LIMIT))))
+    .returning({ banksLinked: users.banksLinked });
+  if (!row) throw new HttpError(400, BANK_LIMIT_TEXT);
 }

@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, lt } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, lt } from "drizzle-orm";
 import type { DB } from "@/db";
 import { invites, notificationsSent, pushRemoved, pushSubscriptions, sessions, shares, userSettings, users } from "@/db/schema";
 import { DEFAULT_TIMEZONE, isDemoMode } from "@/lib/config";
@@ -306,7 +306,18 @@ async function anyoneListening(db: DB, userId: string, viewers: string[]): Promi
   return false;
 }
 
-/** Someone made an account with this person's invite: tell the person who invited them. Not at night. */
+/** Anyone who joined with this person's invite in the last week and hasn't been told about yet (each note goes out once). */
+async function joinedNotes(ctx: Ctx, fetchImpl: typeof fetch) {
+  const since = new Date(Date.now() - 7 * 86_400_000);
+  const joined = await ctx.db
+    .select({ userId: invites.usedBy, name: users.name })
+    .from(invites)
+    .innerJoin(users, eq(users.id, invites.usedBy))
+    .where(and(eq(invites.ownerId, ctx.userId), gt(invites.usedAt, since)));
+  for (const j of joined) if (j.userId) await deliver(ctx.db, ctx.userId, joinedNote({ userId: j.userId, name: j.name }), { ttl: 86_400 }, fetchImpl);
+}
+
+/** Someone made an account with this person's invite: tell the person who invited them (at night, it waits for the morning's first note). */
 export async function tellInviter(db: DB, newUserId: string, now: Date = new Date(), fetchImpl: typeof fetch = fetch): Promise<void> {
   if (quietHours(now)) return;
   const [row] = await db.select({ ownerId: invites.ownerId, name: users.name }).from(invites).innerJoin(users, eq(users.id, newUserId)).where(eq(invites.usedBy, newUserId)).limit(1);
@@ -335,6 +346,7 @@ export async function afterSync(db: DB, userId: string, now: Date = new Date(), 
   if (!(await anyoneListening(db, userId, viewers))) return;
   const settings = await getNotifySettings(db, userId);
   await asUser(db, userId, now, async (ctx) => {
+    await joinedNotes(ctx, fetchImpl);
     await billNotes(ctx, settings, viewers, fetchImpl);
     await dayNotes(ctx, settings, viewers, fetchImpl);
   });
@@ -361,6 +373,7 @@ export async function morningNotes(db: DB, now: Date = new Date(), fetchImpl: ty
       const settings = await getNotifySettings(db, userId);
       const viewers = await sharedViewers(db, userId);
       await asUser(db, userId, now, async (ctx) => {
+        await joinedNotes(ctx, fetchImpl);
         await billNotes(ctx, settings, viewers, fetchImpl);
         await dayNotes(ctx, settings, viewers, fetchImpl);
       });

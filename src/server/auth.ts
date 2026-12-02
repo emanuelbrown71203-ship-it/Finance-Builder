@@ -1,6 +1,6 @@
 import { and, eq, gt, isNull, lt, ne } from "drizzle-orm";
 import { getDb, type DB } from "@/db";
-import { connectorTokens, invites, pushSubscriptions, sessions, tapKeys, users } from "@/db/schema";
+import { connectorTokens, invites, pushSubscriptions, sessions, shares, tapKeys, users } from "@/db/schema";
 import { DEFAULT_TIMEZONE, DEMO_USER_ID, SESSION_COOKIE, isDemoMode } from "@/lib/config";
 import { isValidTimeZone, todayIn, type ISODate } from "@/lib/dates";
 import { hashPassword, passwordNeedsUpgrade, randomToken, sha256, verifyPassword } from "./crypto";
@@ -119,9 +119,13 @@ export async function signOutEverywhere(ctx: Ctx): Promise<string> {
   return sessionCookie("", 0);
 }
 
-/** Invites not used yet stop working (someone who had the password may have made them). A partner already linked stays. */
+/**
+ * Someone else may have had the password: invites not used yet stop working, and the person's Passbook stops
+ * being shown to their partner (one tap, with "confirm it's you", shows it again). The partner stays linked.
+ */
 async function cancelLiveInvites(ctx: Ctx): Promise<void> {
   await ctx.db.update(invites).set({ cancelledAt: new Date() }).where(and(eq(invites.ownerId, ctx.userId), isNull(invites.usedAt), isNull(invites.cancelledAt)));
+  await ctx.db.update(shares).set({ on: false, updatedAt: new Date() }).where(eq(shares.ownerId, ctx.userId));
 }
 
 /** Checks the password of the person already signed in. Limited, so a borrowed phone can't be used to guess it. */

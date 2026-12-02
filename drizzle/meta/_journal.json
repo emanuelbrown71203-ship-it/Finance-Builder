@@ -141,6 +141,13 @@
       "when": 1796239389770,
       "tag": "0019_real_stone_men",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796241397953,
+      "tag": "0020_wandering_shinobi_shaw",
+      "breakpoints": true
     }
   ]
 }

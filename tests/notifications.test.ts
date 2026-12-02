@@ -586,6 +586,24 @@ describe("a partner's notes", () => {
     await db.update(shares).set({ notify: true }).where(eq(shares.id, "share-sam-riley"));
   });
 
+  it("still tells you when someone joined at night: with the first note of the morning", async () => {
+    await follow();
+    await signIn();
+    const myPhone = phone(33);
+    await addDevice(me, myPhone, "iPhone");
+    await db.insert(invites).values({ id: "invite-night", ownerId: DEMO_USER_ID, tokenHash: "night-hash", expiresAt: new Date(Date.now() + 3_600_000), usedAt: new Date(), usedBy: PARTNER }).onConflictDoNothing();
+    const push = service();
+    await tellInviter(db, PARTNER, new Date("2026-11-19T07:00:00Z"), push.fetchImpl);
+    expect(push.sent).toHaveLength(0);
+    await afterSync(db, DEMO_USER_ID, daytime, push.fetchImpl);
+    const joined = push.sent.filter((x) => myPhone.read(x.body).title === "Riley joined Passbook");
+    expect(joined).toHaveLength(1);
+    await afterSync(db, DEMO_USER_ID, daytime, push.fetchImpl);
+    expect(push.sent.filter((x) => myPhone.read(x.body).title === "Riley joined Passbook")).toHaveLength(1);
+    await db.delete(invites).where(eq(invites.id, "invite-night"));
+    await clear();
+  });
+
   it("tells you when someone joins with your invite", async () => {
     await follow();
     await signIn();

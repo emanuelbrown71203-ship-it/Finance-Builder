@@ -146,5 +146,12 @@ export const MIGRATION_STATEMENTS: string[] = [
   "CREATE INDEX \"invites_used_by_idx\" ON \"invites\" USING btree (\"used_by\");",
   "CREATE UNIQUE INDEX \"shares_owner_viewer_idx\" ON \"shares\" USING btree (\"owner_id\",\"viewer_id\");",
   "CREATE INDEX \"shares_viewer_idx\" ON \"shares\" USING btree (\"viewer_id\");",
-  "ALTER TABLE \"sessions\" ADD CONSTRAINT \"sessions_viewing_owner_id_users_id_fk\" FOREIGN KEY (\"viewing_owner_id\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE set null ON UPDATE no action;"
+  "ALTER TABLE \"sessions\" ADD CONSTRAINT \"sessions_viewing_owner_id_users_id_fk\" FOREIGN KEY (\"viewing_owner_id\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE set null ON UPDATE no action;",
+  "DROP INDEX \"shares_viewer_idx\";",
+  "ALTER TABLE \"users\" ADD COLUMN \"invited_by\" text;",
+  "ALTER TABLE \"users\" ADD COLUMN \"invited_at\" timestamp with time zone;",
+  "ALTER TABLE \"users\" ADD COLUMN \"banks_linked\" integer DEFAULT 0 NOT NULL;",
+  "ALTER TABLE \"users\" ADD CONSTRAINT \"users_invited_by_users_id_fk\" FOREIGN KEY (\"invited_by\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE set null ON UPDATE no action;",
+  "CREATE UNIQUE INDEX \"shares_owner_one_idx\" ON \"shares\" USING btree (\"owner_id\");",
+  "CREATE UNIQUE INDEX \"shares_viewer_one_idx\" ON \"shares\" USING btree (\"viewer_id\");"
 ];

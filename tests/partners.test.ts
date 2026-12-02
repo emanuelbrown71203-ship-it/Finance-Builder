@@ -16,8 +16,8 @@ import { GET as pushRoute } from "@/app/api/push/route";
 import { PUT as viewRoute } from "@/app/api/view/route";
 import { getDb, type DB } from "@/db";
 import { invites, items, sessions, shares, users } from "@/db/schema";
-import { getContext, signOutEverywhere, signUp, type Ctx } from "@/server/auth";
-import { assertCanLinkBank, canSee, cancelInvite, checkInvite, createInvite, partnerState, removePartner, setShareNotify, setShareOn, setViewing } from "@/server/partners";
+import { changePassword, getContext, signOutEverywhere, signUp, type Ctx } from "@/server/auth";
+import { assertCanLinkBank, canSee, cancelInvite, checkInvite, claimBankSlot, createInvite, partnerState, removePartner, setShareNotify, setShareOn, setViewing } from "@/server/partners";
 
 const SITE = "https://passbook.test";
 let db: DB;
@@ -178,9 +178,9 @@ describe("the partner's own banks", () => {
     const owner = await account("Jordan");
     const { token } = await createInvite(owner);
     const partner = await account("Riley", token);
-    for (let i = 0; i < 3; i++) await db.insert(items).values({ id: `cap-${partner.userId}-${i}`, userId: partner.userId, institutionName: "Bank" });
+    for (let i = 0; i < 3; i++) await claimBankSlot(partner);
     await expect(assertCanLinkBank(partner)).rejects.toThrow(/three banks/);
-    for (let i = 0; i < 4; i++) await db.insert(items).values({ id: `cap-${owner.userId}-${i}`, userId: owner.userId, institutionName: "Bank" });
+    for (let i = 0; i < 4; i++) await claimBankSlot(owner);
     await assertCanLinkBank(owner);
   });
 });
@@ -253,5 +253,61 @@ describe("the look-only view", () => {
     expect(row.viewing).toBeNull();
     // And can't be switched back on from her side.
     expect((await viewRoute(call(partner, "/api/view", "PUT", { partner: true }), none)).status).toBe(403);
+  });
+});
+
+describe("what the security review found", () => {
+  async function linked() {
+    const owner = await account("Jordan");
+    const { token } = await createInvite(owner);
+    const partner = await account("Riley", token);
+    return { owner, partner };
+  }
+
+  it("counts every bank an invited account ever linked: removing one doesn't free its slot", async () => {
+    const { partner } = await linked();
+    for (let i = 0; i < 3; i++) {
+      await claimBankSlot(partner);
+      await db.insert(items).values({ id: `ever-${partner.userId}-${i}`, userId: partner.userId, institutionName: "Bank" });
+    }
+    await db.delete(items).where(eq(items.id, `ever-${partner.userId}-0`));
+    await expect(assertCanLinkBank(partner)).rejects.toThrow(/three banks/);
+    await expect(claimBankSlot(partner)).rejects.toThrow(/three banks/);
+  });
+
+  it("hands out at most three slots even when asked for at the same moment", async () => {
+    const { partner } = await linked();
+    const tries = await Promise.allSettled([0, 1, 2, 3, 4].map(() => claimBankSlot(partner)));
+    expect(tries.filter((t) => t.status === "fulfilled").length).toBe(3);
+  });
+
+  it("stops sharing on sign out everywhere and on a new password (one tap with Face ID turns it back on)", async () => {
+    const a = await linked();
+    await signOutEverywhere(a.owner);
+    expect(await canSee(db, a.partner.userId, a.owner.userId)).toBe(false);
+    const b = await linked();
+    await changePassword(b.owner, "correct horse battery staple", "a brand new horse battery staple");
+    expect(await canSee(db, b.partner.userId, b.owner.userId)).toBe(false);
+  });
+
+  it("shows the inviter who joined: their email and when", async () => {
+    const { owner, partner } = await linked();
+    const mine = await partnerState(owner);
+    expect(mine.partner?.email).toMatch(/^riley/);
+    expect(mine.partner?.since).toBeTruthy();
+    // The invited one sees a name, not the inviter's email.
+    expect((await partnerState(partner)).partner?.email).toBeUndefined();
+  });
+
+  it("keeps an invited account invited even if the inviter's account is deleted", async () => {
+    const { owner, partner } = await linked();
+    await db.delete(users).where(eq(users.id, owner.userId));
+    await expect(createInvite(await again(partner))).rejects.toThrow(/can’t invite/);
+  });
+
+  it("allows one partner each, enforced by the database", async () => {
+    const { owner } = await linked();
+    const other = await account("Mallory");
+    await expect(db.insert(shares).values({ id: crypto.randomUUID(), ownerId: owner.userId, viewerId: other.userId, on: true })).rejects.toThrow();
   });
 });
