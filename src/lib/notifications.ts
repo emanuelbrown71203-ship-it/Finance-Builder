@@ -6,7 +6,7 @@ import { dollars, dollarsExact } from "./money";
  * can be tested on its own. Every note opens the thing it's about.
  */
 
-export type NoteKind = "bill" | "low" | "review" | "nospend" | "in" | "due" | "budget" | "save" | "test";
+export type NoteKind = "bill" | "low" | "review" | "nospend" | "in" | "due" | "budget" | "save" | "partner" | "test";
 
 export type Note = {
   kind: NoteKind;
@@ -182,6 +182,33 @@ export function saveNote(p: SaveFact, again: boolean, amounts = true): Note {
     body: `${amounts ? `Put ${money.trim()} toward it${from}.` : `Put this paycheck’s savings toward it.`} ${how}`,
     url: `/budget?save=${encodeURIComponent(`${p.goalId}|${p.date}`)}`,
     tag: `save:${p.goalId}`,
+  };
+}
+
+/**
+ * A note from a partner's Passbook, for the partner's phone: named as theirs, recorded apart from the
+ * person's own notes, and opening the screen in the look-only view of theirs.
+ */
+export function sharedNote(note: Note, owner: { id: string; name: string }): Note {
+  const first = owner.name.split(" ")[0];
+  return {
+    ...note,
+    ref: `shared:${owner.id}:${note.ref}`,
+    title: `${first}’s Passbook: ${note.title}`,
+    tag: `shared:${note.tag}`,
+    url: `${note.url}${note.url.includes("?") ? "&" : "?"}partner=1`,
+  };
+}
+
+/** Someone made an account with the person's invite: they can see the person's Passbook now. */
+export function joinedNote(p: { userId: string; name: string }): Note {
+  return {
+    kind: "partner",
+    ref: `joined:${p.userId}`,
+    title: `${p.name.split(" ")[0]} joined Passbook`,
+    body: "They can see your Passbook, look only. Turn it off any time in Settings.",
+    url: "/settings",
+    tag: "partner",
   };
 }
 

@@ -2,7 +2,7 @@ import { createDecipheriv, createECDH, createHmac } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getDb, type DB } from "@/db";
-import { accounts, goals as goalsTable, notificationsSent, pushRemoved, pushSubscriptions, recurringOverrides, sessions, transactions, userSettings, users } from "@/db/schema";
+import { accounts, goals as goalsTable, invites, notificationsSent, pushRemoved, pushSubscriptions, recurringOverrides, sessions, shares, transactions, userSettings, users } from "@/db/schema";
 import { seedDemo } from "@/db/seed";
 import { DEMO_USER_ID, SESSION_COOKIE } from "@/lib/config";
 import { billPaidNote, billsDueNote, budgetNote, lowBalanceNote, moneyInNote, noSpendStartNote, reviewNote, whenDue } from "@/lib/notifications";
@@ -10,7 +10,7 @@ import type { Ctx } from "@/server/auth";
 import { endSession, signOutEverywhere } from "@/server/auth";
 import { sha256 } from "@/server/crypto";
 import { createGoal, markSavingDone, setBudget, setRecurringOverride } from "@/server/mutations";
-import { addDevice, afterSync, getNotifySettings, listDevices, morningNotes, removedDevices, removeDevice, sendTest, setNotifySettings } from "@/server/notifications";
+import { addDevice, afterSync, getNotifySettings, listDevices, morningNotes, removedDevices, removeDevice, sendTest, setNotifySettings, tellInviter } from "@/server/notifications";
 import { getRecurring, notifyFacts } from "@/server/queries";
 
 /* ---------- what each note says ---------- */
@@ -519,6 +519,83 @@ describe("phone notifications", () => {
     expect(await sendTest(me, undefined, push.fetchImpl)).toEqual({ sent: 2, devices: 2 });
     await signOutEverywhere(me);
     expect(await listDevices(me)).toHaveLength(0);
+    await clear();
+  });
+});
+
+describe("a partner's notes", () => {
+  const PARTNER = "notify-partner";
+  let partner: Ctx;
+  const daytime = new Date("2026-11-19T20:00:00Z");
+
+  beforeAll(async () => {
+    await db.insert(users).values({ id: PARTNER, email: "partner@passbook.local", name: "Riley Park" }).onConflictDoNothing();
+    await db.insert(sessions).values({ id: "notify-partner-session", userId: PARTNER, expiresAt: new Date(Date.now() + 30 * 86_400_000) }).onConflictDoNothing();
+    partner = { ...me, userId: PARTNER, user: { id: PARTNER, name: "Riley Park", email: "partner@passbook.local" }, sessionId: "notify-partner-session" };
+    await db.insert(shares).values({ id: "share-sam-riley", ownerId: DEMO_USER_ID, viewerId: PARTNER, on: true, notify: true }).onConflictDoNothing();
+  });
+
+  afterAll(async () => {
+    await db.delete(shares).where(eq(shares.viewerId, PARTNER));
+    await db.delete(invites).where(eq(invites.ownerId, DEMO_USER_ID));
+    await db.delete(users).where(eq(users.id, PARTNER));
+  });
+
+  async function follow() {
+    await clear();
+    await db.delete(notificationsSent).where(eq(notificationsSent.userId, PARTNER));
+    await db.delete(pushSubscriptions).where(eq(pushSubscriptions.userId, PARTNER));
+    const loan = (await getRecurring(ctx)).series.find((s) => s.name === "Cedar Lending Student Loan")!;
+    await setRecurringOverride(ctx, loan.key, { notifyPaid: true });
+    return loan;
+  }
+
+  it("go to the partner's phone too, named as yours, even when you have no phone set up", async () => {
+    const loan = await follow();
+    const herPhone = phone(30);
+    await addDevice(partner, herPhone, "iPhone");
+    const push = service();
+    await afterSync(db, DEMO_USER_ID, daytime, push.fetchImpl);
+    expect(push.sent).toHaveLength(1);
+    expect(push.sent[0].url).toBe(herPhone.endpoint);
+    expect(herPhone.read(push.sent[0].body)).toEqual({ title: "Sam’s Passbook: Cedar Lending Student Loan is paid", body: "$240.00 from Everyday Checking, Nov 18.", url: `/bills?open=${encodeURIComponent(loan.key)}&partner=1`, tag: `shared:paid:${loan.key}` });
+    // Recorded under her, apart from her own notes.
+    const [row] = await db.select().from(notificationsSent).where(eq(notificationsSent.userId, PARTNER));
+    expect(row.ref).toBe(`shared:${DEMO_USER_ID}:paid:${loan.history[loan.history.length - 1].id}`);
+    await afterSync(db, DEMO_USER_ID, daytime, push.fetchImpl);
+    expect(push.sent).toHaveLength(1);
+  });
+
+  it("follow your “Show amounts”, and stop when you stop sharing or she turns them off", async () => {
+    await follow();
+    const herPhone = phone(31);
+    await addDevice(partner, herPhone, "iPhone");
+    await setNotifySettings(me, { amounts: false });
+    const push = service();
+    await afterSync(db, DEMO_USER_ID, daytime, push.fetchImpl);
+    expect(herPhone.read(push.sent[0].body).body).not.toMatch(/\$/);
+
+    await db.delete(notificationsSent).where(eq(notificationsSent.userId, PARTNER));
+    await db.update(shares).set({ on: false }).where(eq(shares.id, "share-sam-riley"));
+    await afterSync(db, DEMO_USER_ID, daytime, push.fetchImpl);
+    expect(push.sent).toHaveLength(1);
+
+    await db.update(shares).set({ on: true, notify: false }).where(eq(shares.id, "share-sam-riley"));
+    await afterSync(db, DEMO_USER_ID, daytime, push.fetchImpl);
+    expect(push.sent).toHaveLength(1);
+    await db.update(shares).set({ notify: true }).where(eq(shares.id, "share-sam-riley"));
+  });
+
+  it("tells you when someone joins with your invite", async () => {
+    await follow();
+    await signIn();
+    const myPhone = phone(32);
+    await addDevice(me, myPhone, "iPhone");
+    await db.insert(invites).values({ id: "invite-used", ownerId: DEMO_USER_ID, tokenHash: "used-hash", expiresAt: new Date(Date.now() + 3_600_000), usedAt: new Date(), usedBy: PARTNER });
+    const push = service();
+    await tellInviter(db, PARTNER, daytime, push.fetchImpl);
+    expect(push.sent).toHaveLength(1);
+    expect(myPhone.read(push.sent[0].body)).toMatchObject({ title: "Riley joined Passbook", url: "/settings" });
     await clear();
   });
 });

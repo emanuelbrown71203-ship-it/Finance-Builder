@@ -1,10 +1,10 @@
 import { and, asc, eq, inArray, lt } from "drizzle-orm";
 import type { DB } from "@/db";
-import { notificationsSent, pushRemoved, pushSubscriptions, sessions, userSettings, users } from "@/db/schema";
+import { invites, notificationsSent, pushRemoved, pushSubscriptions, sessions, shares, userSettings, users } from "@/db/schema";
 import { DEFAULT_TIMEZONE, isDemoMode } from "@/lib/config";
 import { addDays, monthOf, todayIn, weekday } from "@/lib/dates";
 import { noSpendWeekOf } from "@/lib/finance/nospend";
-import { TEST_NOTE, billPaidNote, billsDueNote, budgetNote, lowBalanceNote, moneyInNote, noSpendStartNote, reviewNote, saveNote, type Note } from "@/lib/notifications";
+import { TEST_NOTE, billPaidNote, billsDueNote, budgetNote, joinedNote, lowBalanceNote, moneyInNote, noSpendStartNote, reviewNote, saveNote, sharedNote, type Note } from "@/lib/notifications";
 import { IDLE_DAYS, type Ctx } from "./auth";
 import { loadUserCategories } from "./categories";
 import { withCategories } from "./category-scope";
@@ -254,11 +254,22 @@ async function asUser<T>(db: DB, userId: string, now: Date, work: (ctx: Ctx) => 
   return withCategories(await loadUserCategories(ctx), () => work(ctx));
 }
 
-/** Bills paid, and money short for bills coming up. */
+/** Partners who see this person's Passbook and want its notes on their phones. */
+async function sharedViewers(db: DB, ownerId: string): Promise<string[]> {
+  const rows = await db.select({ viewerId: shares.viewerId }).from(shares).where(and(eq(shares.ownerId, ownerId), eq(shares.on, true), eq(shares.notify, true)));
+  return rows.map((r) => r.viewerId);
+}
+
+/** A note to the person's own devices and, named as theirs, to partners who see their Passbook. */
+async function toEveryone(ctx: Ctx, viewers: string[], note: Note, options: { ttl: number; urgency?: "high" }, fetchImpl: typeof fetch) {
+  await deliver(ctx.db, ctx.userId, note, options, fetchImpl);
+  for (const viewer of viewers) await deliver(ctx.db, viewer, sharedNote(note, { id: ctx.userId, name: ctx.user.name }), options, fetchImpl);
+}
+
 /** What the latest bank data says: bills paid, money in, budgets close or over, bills due tomorrow, money short. */
-async function billNotes(ctx: Ctx, settings: NotifySettings, fetchImpl: typeof fetch) {
+async function billNotes(ctx: Ctx, settings: NotifySettings, viewers: string[], fetchImpl: typeof fetch) {
   const facts = await notifyFacts(ctx);
-  const send = (note: Note | null, options: { ttl: number; urgency?: "high" }) => (note ? deliver(ctx.db, ctx.userId, note, options, fetchImpl) : null);
+  const send = (note: Note | null, options: { ttl: number; urgency?: "high" }) => (note ? toEveryone(ctx, viewers, note, options, fetchImpl) : null);
   for (const p of facts.paid) await send(billPaidNote(p, settings.amounts), { ttl: 2 * 86_400 });
   if (settings.moneyIn) for (const m of facts.moneyIn) await send(moneyInNote(m, settings.amounts), { ttl: 2 * 86_400 });
   if (settings.budget) for (const b of facts.budgets) await send(budgetNote(b, settings.amounts), { ttl: 86_400 });
@@ -277,15 +288,29 @@ async function billNotes(ctx: Ctx, settings: NotifySettings, fetchImpl: typeof f
 const hasDevices = async (db: DB, userId: string) => (await db.select({ id: pushSubscriptions.id }).from(pushSubscriptions).where(eq(pushSubscriptions.userId, userId)).limit(1)).length > 0;
 
 /** Monday's weekly review (or Tuesday's, if Monday was missed) and the no-spend week's first day: each once. */
-async function dayNotes(ctx: Ctx, settings: NotifySettings, fetchImpl: typeof fetch) {
+async function dayNotes(ctx: Ctx, settings: NotifySettings, viewers: string[], fetchImpl: typeof fetch) {
   if (settings.weeklyReview && (weekday(ctx.today) === 1 || weekday(ctx.today) === 2)) {
     const recap = await getRecap(ctx);
-    await deliver(ctx.db, ctx.userId, reviewNote({ week: weekKey(ctx.today), spent: recap.spent, spentBefore: recap.spentBefore }, settings.amounts), { ttl: 12 * 3600 }, fetchImpl);
+    await toEveryone(ctx, viewers, reviewNote({ week: weekKey(ctx.today), spent: recap.spent, spentBefore: recap.spentBefore }, settings.amounts), { ttl: 12 * 3600 }, fetchImpl);
   }
   const week = noSpendWeekOf(monthOf(ctx.today));
   if (settings.noSpend && ctx.today === week.start) {
-    await deliver(ctx.db, ctx.userId, noSpendStartNote({ month: monthOf(ctx.today), end: week.end, left: await leftThisMonth(ctx) }, settings.amounts), { ttl: 12 * 3600 }, fetchImpl);
+    await toEveryone(ctx, viewers, noSpendStartNote({ month: monthOf(ctx.today), end: week.end, left: await leftThisMonth(ctx) }, settings.amounts), { ttl: 12 * 3600 }, fetchImpl);
   }
+}
+
+/** Whether anyone would get this person's notes: their own devices, or a partner's who sees their Passbook. */
+async function anyoneListening(db: DB, userId: string, viewers: string[]): Promise<boolean> {
+  if (await hasDevices(db, userId)) return true;
+  for (const viewer of viewers) if (await hasDevices(db, viewer)) return true;
+  return false;
+}
+
+/** Someone made an account with this person's invite: tell the person who invited them. Not at night. */
+export async function tellInviter(db: DB, newUserId: string, now: Date = new Date(), fetchImpl: typeof fetch = fetch): Promise<void> {
+  if (quietHours(now)) return;
+  const [row] = await db.select({ ownerId: invites.ownerId, name: users.name }).from(invites).innerJoin(users, eq(users.id, newUserId)).where(eq(invites.usedBy, newUserId)).limit(1);
+  if (row) await deliver(db, row.ownerId, joinedNote({ userId: newUserId, name: row.name }), { ttl: 86_400 }, fetchImpl);
 }
 
 /** The hour where the person is (0–23). */
@@ -305,11 +330,13 @@ const quietHours = (now: Date) => {
  * scheduled run). Never at night: what's waiting goes out with the first update after 8 a.m.
  */
 export async function afterSync(db: DB, userId: string, now: Date = new Date(), fetchImpl: typeof fetch = fetch): Promise<void> {
-  if (quietHours(now) || !(await hasDevices(db, userId))) return;
+  if (quietHours(now)) return;
+  const viewers = await sharedViewers(db, userId);
+  if (!(await anyoneListening(db, userId, viewers))) return;
   const settings = await getNotifySettings(db, userId);
   await asUser(db, userId, now, async (ctx) => {
-    await billNotes(ctx, settings, fetchImpl);
-    await dayNotes(ctx, settings, fetchImpl);
+    await billNotes(ctx, settings, viewers, fetchImpl);
+    await dayNotes(ctx, settings, viewers, fetchImpl);
   });
 }
 
@@ -322,16 +349,20 @@ const MORNING_BUDGET_MS = 30_000;
  */
 export async function morningNotes(db: DB, now: Date = new Date(), fetchImpl: typeof fetch = fetch): Promise<{ people: number }> {
   if (quietHours(now)) return { people: 0 };
-  const people = [...new Set((await db.select({ userId: pushSubscriptions.userId }).from(pushSubscriptions)).map((r) => r.userId))];
+  // People with devices, and people whose partner has a device and wants their notes.
+  const withDevices = [...new Set((await db.select({ userId: pushSubscriptions.userId }).from(pushSubscriptions)).map((r) => r.userId))];
+  const sharedTo = withDevices.length ? await db.select({ ownerId: shares.ownerId }).from(shares).where(and(inArray(shares.viewerId, withDevices), eq(shares.on, true), eq(shares.notify, true))) : [];
+  const people = [...new Set([...withDevices, ...sharedTo.map((r) => r.ownerId)])];
   const started = Date.now();
   for (const userId of people) {
     // Within the run's time limit: anyone not reached is reached by tomorrow's run (or the next bank sync).
     if (Date.now() - started > MORNING_BUDGET_MS) break;
     try {
       const settings = await getNotifySettings(db, userId);
+      const viewers = await sharedViewers(db, userId);
       await asUser(db, userId, now, async (ctx) => {
-        await billNotes(ctx, settings, fetchImpl);
-        await dayNotes(ctx, settings, fetchImpl);
+        await billNotes(ctx, settings, viewers, fetchImpl);
+        await dayNotes(ctx, settings, viewers, fetchImpl);
       });
     } catch (error) {
       // One person's trouble never stops the others' notes.

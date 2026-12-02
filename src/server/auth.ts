@@ -172,7 +172,7 @@ export function passwordProblem(password: string, email: string, name: string): 
   return null;
 }
 
-export type AuthResult = { ok: true; cookie: string } | { ok: false; error: string };
+export type AuthResult = { ok: true; cookie: string; userId?: string } | { ok: false; error: string };
 
 /**
  * Makes an account. With an invite, the account is made and the invite used in one transaction, linking the
@@ -199,7 +199,7 @@ export async function signUp(input: { email: string; name: string; password: str
     if (taken) return { ok: false, error: "An account with that email already exists. Sign in instead." };
     throw error;
   }
-  return { ok: true, cookie: await startSession(db, id) };
+  return { ok: true, cookie: await startSession(db, id), userId: id };
 }
 
 export async function signIn(input: { email: string; password: string }, request?: Request): Promise<AuthResult> {

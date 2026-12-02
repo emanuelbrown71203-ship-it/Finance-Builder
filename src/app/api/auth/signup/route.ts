@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { isDemoMode, signupCode } from "@/lib/config";
 import { signUp } from "@/server/auth";
+import { getDb } from "@/db";
+import { describeError } from "@/server/errors";
+import { tellInviter } from "@/server/notifications";
 import { BAD_INVITE, checkInvite } from "@/server/partners";
 import { sameSecret } from "@/server/crypto";
 import { HttpError, json, publicRoute } from "@/server/http";
@@ -41,5 +44,13 @@ export const POST = publicRoute(async (request) => {
   }
   const result = await signUp({ ...person, invite });
   if (!result.ok) throw new HttpError(result.error === BAD_INVITE ? 403 : result.error.includes("already exists") ? 409 : 400, result.error);
+  // Joined with an invite: the person who invited them hears about it (a note never holds up sign-up).
+  if (invite !== undefined && result.userId) {
+    try {
+      await tellInviter(await getDb(), result.userId);
+    } catch (error) {
+      console.error("Couldn’t tell the inviter:", describeError(error));
+    }
+  }
   return json({ ok: true }, { headers: { "set-cookie": result.cookie } });
 });
