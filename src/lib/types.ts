@@ -265,6 +265,8 @@ export type BudgetPayload = {
   /** The month's paychecks, in and still expected; an expected one can be set lighter. */
   paychecks: Paycheck[];
   hours: HoursPayload;
+  /** The next paycheck still to come, this month or next. */
+  nextPaycheck: Paycheck | null;
   /** This month and later ones: the month split at each payday, with a forecast of spending. */
   ahead: MonthAhead | null;
 };

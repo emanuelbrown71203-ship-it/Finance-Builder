@@ -666,6 +666,7 @@ export async function getBudget(ctx: Ctx, month: string): Promise<BudgetPayload>
     savings: { goals: goalList, putAside: deposits.filter((d) => monthOf(d.date) === month).reduce((s, d) => s + d.amount, 0), ...(await savingsFor(ctx, bundle, goalList, month)) },
     paychecks: paychecksFor(bundle, month, ctx.today),
     hours: hoursPayload(bundle, ctx.today),
+    nextPaycheck: nextPaycheckOf(bundle, ctx.today),
     // The month ahead (this month and later ones): split at each payday, with a forecast of spending.
     ahead: month >= monthOf(ctx.today) ? aheadFor(bundle, month, monthPlan) : null,
   };
@@ -1387,6 +1388,17 @@ async function weekAhead(ctx: Ctx, bundle: RecurringBundle): Promise<NonNullable
     hours: lastWeekHours(bundle, ctx.today),
     reviewed: !!done,
   };
+}
+
+/**
+ * The next paycheck still to come, this month or next (late in a month, the next one is next month's):
+ * the one worked out from hours when that's set up, else the regular paycheck's.
+ */
+function nextPaycheckOf(bundle: RecurringBundle, today: ISODate): Paycheck | null {
+  const months = [monthOf(today), addMonthsToMonth(monthOf(today), 1)];
+  const coming = months.flatMap((m) => paychecksFor(bundle, m, today)).filter((p) => !p.received);
+  const key = bundle.hours?.setup.seriesKey ?? regularPaycheck(bundle)?.key;
+  return coming.find((p) => p.key === key) ?? coming[0] ?? null;
 }
 
 /** Paid by the hour: last week, and whether its hours are in. */

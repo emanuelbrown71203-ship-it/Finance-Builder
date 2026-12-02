@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { estimatePaycheck, learnPay, paidHours, parseHours, payWeeks, periodEndChoices, rateFor, usualHours, weekStartOf, type PayRate, type PaySetup, type WorkWeek } from "@/lib/finance/paycheck-hours";
+import { estimatePaycheck, learnPay, paidHours, parseHours, payWeeks, periodEndChoices, rateFor, rateWeekChoices, usualHours, weekStartOf, type PayRate, type PaySetup, type WorkWeek } from "@/lib/finance/paycheck-hours";
 
 // Paid every other Wednesday, for the two Sunday–Saturday weeks ending the Saturday before (4 days earlier).
 const setup: PaySetup = { seriesKey: "in:team members", weekStartDay: 0, gapDays: 4 };
@@ -60,6 +60,15 @@ describe("hours and weeks", () => {
     // The oldest week (10 h) is past the six latest; the middle of 30–40 is 35.
     expect(usualHours(weeks)).toBe(35);
     expect(usualHours([])).toBeNull();
+  });
+
+  it("offers this week and the eight before it for when a rate starts, newest first", () => {
+    const weeks = rateWeekChoices("2026-11-25", 0);
+    expect(weeks).toHaveLength(9);
+    expect(weeks[0]).toBe("2026-11-22");
+    expect(weeks[1]).toBe("2026-11-15");
+    expect(weeks[8]).toBe("2026-09-27");
+    expect(rateWeekChoices("2026-11-25", 1)[0]).toBe("2026-11-23");
   });
 
   it("reads hours as typed on a phone", () => {
@@ -154,6 +163,17 @@ describe("learning take-home from past paychecks", () => {
     const model = learnPay({ setup, paychecks, weeks, rates: [{ fromWeek: "2026-11-29", cents: 2000 }] })!;
     expect(model.unit).toBe("dollars");
     expect(model.points).toBe(2);
+    expect(model.keep).toBeCloseTo(0.75, 6);
+  });
+
+  it("doesn't learn from a paycheck with no hours behind it (paid leave entered as 0)", () => {
+    const weeks = [...weeksOf("2026-11-10", 40, 40), ...weeksOf("2026-11-25", 0, 0)];
+    const paychecks = [
+      { date: "2026-11-10", amount: 120_000 },
+      { date: "2026-11-25", amount: 110_000 },
+    ];
+    const model = learnPay({ setup, paychecks, weeks, rates })!;
+    expect(model.points).toBe(1);
     expect(model.keep).toBeCloseTo(0.75, 6);
   });
 

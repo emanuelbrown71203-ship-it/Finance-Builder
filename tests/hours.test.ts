@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUT as hoursRoute, DELETE as startOverRoute } from "@/app/api/hours/route";
 import { PUT as rateRoute } from "@/app/api/hours/rate/route";
 import { getDb, type DB } from "@/db";
-import { payRates, paySetup, playerWins, users, workHours } from "@/db/schema";
+import { payRates, paySetup, playerWins, transactions, users, workHours } from "@/db/schema";
 import { seedDemo } from "@/db/seed";
 import { DEMO_USER_ID } from "@/lib/config";
 import { weekStartOf } from "@/lib/finance/paycheck-hours";
@@ -201,6 +201,17 @@ describe("the weekly review and Nickel", () => {
     expect((await getRecap(ctx)).ahead!.hours).toEqual({ lastWeek: "2026-11-08", done: false });
     await setWeekHours(ctx, "2026-11-08", 32);
     expect((await getRecap(ctx)).ahead!.hours).toEqual({ lastWeek: "2026-11-08", done: true });
+  });
+
+  it("has Nickel answer at the end of the month too, when the next paycheck is next month's", async () => {
+    // Nov 28, with the Nov 27 paycheck in: November's are all in, so the next is Dec 11 (the 30th's interest isn't a paycheck).
+    await db.insert(transactions).values({ id: "hours-test-pay-1127", userId: DEMO_USER_ID, accountId: "demo-checking", date: "2026-11-27", name: "Halden Studio Payroll", amount: PAY, category: "income" });
+    try {
+      const answer = await askNickel({ ...ctx, today: "2026-11-28" }, "how much will my next paycheck be?");
+      expect(answer?.text).toMatch(/^About \$[\d,.]+ on Dec 11, from your hours \(40 usual and 40 usual\)\.$/);
+    } finally {
+      await db.delete(transactions).where(eq(transactions.id, "hours-test-pay-1127"));
+    }
   });
 
   it("has Nickel say what the next paycheck should be, from the hours", async () => {

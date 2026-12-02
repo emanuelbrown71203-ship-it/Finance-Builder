@@ -139,7 +139,7 @@ export async function askNickel(ctx: Ctx, question: string, last: LastVerdict | 
     cash: all.some((a) => a.type === "depository" && a.subtype === "checking") ? all.filter((a) => a.type === "depository" && a.subtype === "checking").reduce((sum, a) => sum + a.balance, 0) : null,
     savings: all.filter((a) => a.type === "depository" && a.subtype === "savings").reduce((sum, a) => sum + a.balance, 0),
     nextPayday: paydays[0] ?? null,
-    nextPaycheck: nextPaycheckOf(budget.paychecks),
+    nextPaycheck: nextPaycheckOf(budget.nextPaycheck),
     priciestDebt: debts[0] ? { name: debts[0].name, apr: debts[0].aprPercent! } : null,
     accounts: all.flatMap((a) => {
       const kind = kindOf(a);
@@ -168,9 +168,8 @@ export async function askNickel(ctx: Ctx, question: string, last: LastVerdict | 
 }
 
 
-/** The next paycheck still to come this month: what it's planned at, and the hours behind it. */
-function nextPaycheckOf(paychecks: Paycheck[]): Snapshot["nextPaycheck"] {
-  const p = paychecks.find((x) => !x.received);
+/** The next paycheck still to come: what it's planned at, and the hours behind it. */
+function nextPaycheckOf(p: Paycheck | null): Snapshot["nextPaycheck"] {
   if (!p) return null;
   const source = p.source === "in" ? "usual" : p.source;
   return { date: p.date, amount: p.amount, source, hours: source === "hours" && p.estimate ? p.estimate.weeks.map((w) => ({ hours: w.hours, usual: w.usual })) : null };

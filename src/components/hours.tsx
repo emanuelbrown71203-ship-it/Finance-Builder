@@ -7,7 +7,7 @@ import {
   parseHours,
   payWeeks,
   periodEndChoices,
-  weekStartOf,
+  rateWeekChoices,
   type PaySetup,
   type WeekStartDay,
 } from "@/lib/finance/paycheck-hours";
@@ -20,6 +20,7 @@ import {
   Input,
   MoneyInput,
   Segmented,
+  Select,
   cx,
   toast,
 } from "./ui";
@@ -141,7 +142,9 @@ function RateRow({ hours, today }: { hours: HoursPayload; today: ISODate }) {
   );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const fromWeek = weekStartOf(today, hours.setup!.weekStartDay);
+  // A raise is often noticed only once a bigger paycheck lands, so it can start a few weeks back.
+  const choices = rateWeekChoices(today, hours.setup!.weekStartDay);
+  const [fromWeek, setFromWeek] = useState(choices[0]);
 
   const save = async () => {
     const cents = parseDollarsToCents(value);
@@ -202,11 +205,7 @@ function RateRow({ hours, today }: { hours: HoursPayload; today: ISODate }) {
         void save();
       }}
     >
-      <Field
-        label="Hourly rate"
-        hint={`From the week of ${formatShort(fromWeek)} on. Earlier weeks keep the rate they had.`}
-        error={error}
-      >
+      <Field label="Hourly rate" error={error}>
         {(id) => (
           <MoneyInput
             id={id}
@@ -214,6 +213,28 @@ function RateRow({ hours, today }: { hours: HoursPayload; today: ISODate }) {
             onChange={(e) => setValue(e.target.value)}
             placeholder="17.50"
           />
+        )}
+      </Field>
+      <Field
+        label="Starting"
+        hint="Earlier weeks keep the rate they had. Got a raise a while ago? Pick the week it started."
+      >
+        {(id) => (
+          <Select
+            id={id}
+            value={fromWeek}
+            onChange={(e) => setFromWeek(e.target.value)}
+          >
+            {choices.map((w, i) => (
+              <option key={w} value={w}>
+                {i === 0
+                  ? `This week (${weekRange(w)})`
+                  : i === 1
+                    ? `Last week (${weekRange(w)})`
+                    : `The week of ${weekRange(w)}`}
+              </option>
+            ))}
+          </Select>
         )}
       </Field>
       <div className="flex gap-2">

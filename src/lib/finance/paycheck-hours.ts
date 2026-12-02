@@ -64,6 +64,12 @@ export function rateFor(weekStart: ISODate, rates: PayRate[]): number | null {
   return rate;
 }
 
+/** When a rate can start: this week, or one of the eight before it (a raise is often noticed late). Newest first. */
+export function rateWeekChoices(today: ISODate, day: WeekStartDay): ISODate[] {
+  const thisWeek = weekStartOf(today, day);
+  return Array.from({ length: 9 }, (_, i) => addDays(thisWeek, -7 * i));
+}
+
 /** Usual hours: the middle of the six latest weeks entered. */
 export function usualHours(weeks: WorkWeek[]): number | null {
   const latest = [...weeks].sort((a, b) => (a.weekStart < b.weekStart ? 1 : -1)).slice(0, MAX_POINTS).map((w) => w.hours).sort((a, b) => a - b);
@@ -115,7 +121,10 @@ export function learnPay(args: { setup: PaySetup; paychecks: { date: ISODate; am
   for (const p of [...args.paychecks].filter((x) => x.amount > 0).sort((a, b) => (a.date < b.date ? 1 : -1))) {
     const weeks = payWeeks(p.date, setup).map((weekStart) => ({ weekStart, hours: hours.get(weekStart) }));
     if (weeks.some((w) => w.hours === undefined)) continue;
-    points.push({ gross: grossOf(weeks as WorkWeek[], rates), net: p.amount });
+    const gross = grossOf(weeks as WorkWeek[], rates);
+    // No hours behind it (paid leave entered as 0): it can't say what's kept of anything.
+    if (gross <= 0) continue;
+    points.push({ gross, net: p.amount });
     if (points.length === MAX_POINTS) break;
   }
   if (points.length === 0) return null;
