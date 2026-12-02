@@ -321,6 +321,11 @@ async function loadRecurring(ctx: Ctx): Promise<RecurringBundle> {
   };
 }
 
+/** Whether a key is one of the person's own paychecks (an income series found in their history). */
+export async function isOwnPaycheckSeries(ctx: Ctx, key: string): Promise<boolean> {
+  return (await loadRecurring(ctx)).series.some((s) => s.key === key && s.kind === "income");
+}
+
 /** What's learned from the hours behind past paychecks, and each coming paycheck's estimate. */
 function hoursState(series: RecurringView[], setup: PaySetup, rates: PayRate[], rows: { weekStart: string; hundredths: number }[], today: ISODate): NonNullable<RecurringBundle["hours"]> {
   const s = series.find((x) => x.key === setup.seriesKey && x.kind === "income");

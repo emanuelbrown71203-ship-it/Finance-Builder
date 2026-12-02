@@ -1,13 +1,14 @@
 import { and, eq, inArray, isNull, lt, ne, sql } from "drizzle-orm";
-import { accounts, balanceSnapshots, budgets, categoryRules, debtPlans, goalDeposits, goals, incomeAdjustments, recurringOverrides, savingMarks, transactions, userSettings } from "@/db/schema";
+import { accounts, balanceSnapshots, budgets, categoryRules, debtPlans, goalDeposits, goals, incomeAdjustments, payRates, paySetup, recurringOverrides, savingMarks, transactions, userSettings, workHours } from "@/db/schema";
 import { category as categoryOf } from "@/lib/categories";
 import { isUsableCategory } from "./categories";
-import { addDays, diffDays, monthOf } from "@/lib/dates";
+import { addDays, diffDays, formatShort, monthOf, weekday } from "@/lib/dates";
+import type { PayRate, WeekStartDay, WorkWeek } from "@/lib/finance/paycheck-hours";
 import { cleanName, validName } from "@/lib/finance/names";
 import { merchantKey } from "@/lib/finance/recurring";
 import type { Ctx } from "./auth";
 import { MILESTONES, goalMilestones, takeBack, undoGoalMilestones, win } from "./game";
-import { carriedNow } from "./queries";
+import { carriedNow, isOwnPaycheckSeries } from "./queries";
 import { HttpError } from "./http";
 
 /** What a remembered change replaced, so Undo can put everything back exactly. */
@@ -443,4 +444,120 @@ export async function setPaycheck(ctx: Ctx, key: string, date: string, amount: n
       .onConflictDoUpdate({ target: [incomeAdjustments.userId, incomeAdjustments.seriesKey, incomeAdjustments.date], set: { amount } });
   }
   return { previous: row?.amount ?? null };
+}
+
+/* ---------- paychecks from hours ---------- */
+
+const WEEKS_BACK = 26;
+
+/** A work week the person can fill in: starts on their week's first day, up to 26 weeks back or 2 weeks ahead. */
+function checkWeek(ctx: Ctx, weekStart: string, day: number, back = WEEKS_BACK * 7) {
+  if (!DAY.test(weekStart) || weekday(weekStart) !== day || weekStart < addDays(ctx.today, -back) || weekStart > addDays(ctx.today, 14)) throw new HttpError(400, "Pick one of your work weeks.");
+}
+
+/** Hours from 0 to 100, at most two decimals, as hundredths (34.5 h = 3450). */
+function toHundredths(hours: number): number {
+  const h = Math.round(hours * 100);
+  if (!Number.isFinite(hours) || hours < 0 || hours > 100 || Math.abs(hours * 100 - h) > 1e-6) throw new HttpError(400, "Enter hours from 0 to 100, like 34.5.");
+  return h;
+}
+
+function checkRate(cents: number) {
+  if (!Number.isInteger(cents) || cents < 100 || cents > 50_000) throw new HttpError(400, "Enter an hourly rate from $1 to $500, like 17.50.");
+}
+
+async function ownSetup(ctx: Ctx) {
+  const [setup] = await ctx.db.select().from(paySetup).where(eq(paySetup.userId, ctx.userId)).limit(1);
+  if (!setup) throw new HttpError(400, "Set up paychecks from hours first.");
+  return setup;
+}
+
+/** One week's hours (null clears it). A week's hours are a small win, once. Returns what was there, for Undo. */
+export async function setWeekHours(ctx: Ctx, weekStart: string, hours: number | null): Promise<{ previous: number | null }> {
+  const setup = await ownSetup(ctx);
+  checkWeek(ctx, weekStart, setup.weekStartDay);
+  const hundredths = hours === null ? null : toHundredths(hours);
+  const mine = and(eq(workHours.userId, ctx.userId), eq(workHours.weekStart, weekStart));
+  const [row] = await ctx.db.select({ hundredths: workHours.hundredths }).from(workHours).where(mine).limit(1);
+  if (hundredths === null) {
+    await ctx.db.delete(workHours).where(mine);
+    await takeBack(ctx, "hours", `week:${weekStart}`);
+  } else {
+    await ctx.db
+      .insert(workHours)
+      .values({ id: crypto.randomUUID(), userId: ctx.userId, weekStart, hundredths })
+      .onConflictDoUpdate({ target: [workHours.userId, workHours.weekStart], set: { hundredths } });
+    await win(ctx, "hours", `week:${weekStart}`, `Week of ${formatShort(weekStart)}`);
+  }
+  return { previous: row ? row.hundredths / 100 : null };
+}
+
+export type HoursSetup = { seriesKey: string; weekStartDay: WeekStartDay; gapDays: number; rates: PayRate[]; weeks: WorkWeek[] };
+
+/**
+ * Sets up paychecks from hours (or puts back a setup that was cleared): which paycheck, the week's first
+ * day, the gap from a pay period's end to payday, the rate(s) and the hours. Replaces whatever was there.
+ */
+export async function setupHours(ctx: Ctx, input: HoursSetup): Promise<void> {
+  if (input.weekStartDay !== 0 && input.weekStartDay !== 1) throw new HttpError(400, "Your work week starts on a Sunday or a Monday.");
+  if (!Number.isInteger(input.gapDays) || input.gapDays < 0 || input.gapDays > 20) throw new HttpError(400, "Pick which weeks your paycheck pays for.");
+  if (input.rates.length > 20 || input.weeks.length > 60) throw new HttpError(400, "That’s more than Passbook can keep.");
+  for (const r of input.rates) {
+    checkWeek(ctx, r.fromWeek, input.weekStartDay, 800);
+    checkRate(r.cents);
+  }
+  const weeks = input.weeks.map((w) => {
+    checkWeek(ctx, w.weekStart, input.weekStartDay);
+    return { weekStart: w.weekStart, hundredths: toHundredths(w.hours) };
+  });
+  if (new Set(weeks.map((w) => w.weekStart)).size !== weeks.length || new Set(input.rates.map((r) => r.fromWeek)).size !== input.rates.length) throw new HttpError(400, "Each week only once, please.");
+  if (!input.seriesKey.startsWith("in:") || !(await isOwnPaycheckSeries(ctx, input.seriesKey))) throw new HttpError(400, "That isn’t one of your paychecks.");
+  await ctx.db.transaction(async (tx) => {
+    await tx.delete(workHours).where(eq(workHours.userId, ctx.userId));
+    await tx.delete(payRates).where(eq(payRates.userId, ctx.userId));
+    await tx.delete(paySetup).where(eq(paySetup.userId, ctx.userId));
+    await tx.insert(paySetup).values({ userId: ctx.userId, seriesKey: input.seriesKey, weekStartDay: input.weekStartDay, gapDays: input.gapDays });
+    if (input.rates.length) await tx.insert(payRates).values(input.rates.map((r) => ({ id: crypto.randomUUID(), userId: ctx.userId, fromWeek: r.fromWeek, cents: r.cents })));
+    if (weeks.length) await tx.insert(workHours).values(weeks.map((w) => ({ id: crypto.randomUUID(), userId: ctx.userId, weekStart: w.weekStart, hundredths: w.hundredths })));
+  });
+}
+
+/** Starts over: removes the setup, rates and hours, and hands them back so Undo can put them back. */
+export async function clearHours(ctx: Ctx): Promise<HoursSetup | null> {
+  const [setup] = await ctx.db.select().from(paySetup).where(eq(paySetup.userId, ctx.userId)).limit(1);
+  if (!setup) return null;
+  const [rates, weeks] = await Promise.all([
+    ctx.db.select({ fromWeek: payRates.fromWeek, cents: payRates.cents }).from(payRates).where(eq(payRates.userId, ctx.userId)),
+    ctx.db.select({ weekStart: workHours.weekStart, hundredths: workHours.hundredths }).from(workHours).where(eq(workHours.userId, ctx.userId)),
+  ]);
+  await ctx.db.transaction(async (tx) => {
+    await tx.delete(workHours).where(eq(workHours.userId, ctx.userId));
+    await tx.delete(payRates).where(eq(payRates.userId, ctx.userId));
+    await tx.delete(paySetup).where(eq(paySetup.userId, ctx.userId));
+  });
+  return {
+    seriesKey: setup.seriesKey,
+    weekStartDay: setup.weekStartDay as WeekStartDay,
+    gapDays: setup.gapDays,
+    rates: rates.map((r) => ({ fromWeek: r.fromWeek, cents: r.cents })),
+    // Only weeks Passbook can still take back (26 weeks), so Undo always works.
+    weeks: weeks.filter((w) => w.weekStart >= addDays(ctx.today, -WEEKS_BACK * 7)).map((w) => ({ weekStart: w.weekStart, hours: w.hundredths / 100 })),
+  };
+}
+
+/** The hourly rate from a week on (null removes that week's rate). Returns what was set from that week, for Undo. */
+export async function setPayRate(ctx: Ctx, cents: number | null, fromWeek: string): Promise<{ previous: number | null }> {
+  const setup = await ownSetup(ctx);
+  checkWeek(ctx, fromWeek, setup.weekStartDay, 800);
+  if (cents !== null) checkRate(cents);
+  const mine = and(eq(payRates.userId, ctx.userId), eq(payRates.fromWeek, fromWeek));
+  const [row] = await ctx.db.select({ cents: payRates.cents }).from(payRates).where(mine).limit(1);
+  if (cents === null) await ctx.db.delete(payRates).where(mine);
+  else {
+    await ctx.db
+      .insert(payRates)
+      .values({ id: crypto.randomUUID(), userId: ctx.userId, fromWeek, cents })
+      .onConflictDoUpdate({ target: [payRates.userId, payRates.fromWeek], set: { cents } });
+  }
+  return { previous: row?.cents ?? null };
 }

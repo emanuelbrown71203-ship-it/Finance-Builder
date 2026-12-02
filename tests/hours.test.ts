@@ -1,11 +1,15 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
+import { PUT as hoursRoute, DELETE as startOverRoute } from "@/app/api/hours/route";
+import { PUT as rateRoute } from "@/app/api/hours/rate/route";
 import { getDb, type DB } from "@/db";
-import { payRates, paySetup, workHours } from "@/db/schema";
+import { payRates, paySetup, playerWins, users, workHours } from "@/db/schema";
 import { seedDemo } from "@/db/seed";
 import { DEMO_USER_ID } from "@/lib/config";
+import { weekStartOf } from "@/lib/finance/paycheck-hours";
+import { demoToday, ensureDemo } from "@/server/demo";
 import type { Ctx } from "@/server/auth";
-import { setPaycheck } from "@/server/mutations";
+import { clearHours, setPaycheck, setPayRate, setupHours, setWeekHours } from "@/server/mutations";
 import { getBudget } from "@/server/queries";
 
 /*
@@ -105,5 +109,105 @@ describe("coming paychecks planned from hours", () => {
     expect(p.source).toBe("hours");
     expect(p.estimate!.weeks.every((w) => w.usual && w.hours === 40)).toBe(true);
     expect(p.amount).toBe(PAY);
+  });
+});
+
+describe("saving hours, the setup and the rate", () => {
+  const setup = { seriesKey: KEY, weekStartDay: 0 as const, gapDays: 6 };
+  const hoursWins = async (ref: string) => (await db.select().from(playerWins).where(and(eq(playerWins.userId, DEMO_USER_ID), eq(playerWins.kind, "hours"), eq(playerWins.ref, ref)))).length;
+  const stored = async (weekStart: string) => (await db.select().from(workHours).where(and(eq(workHours.userId, DEMO_USER_ID), eq(workHours.weekStart, weekStart))))[0]?.hundredths;
+
+  beforeAll(clearHoursRows);
+
+  it("sets up from the weeks behind past paychecks, and the estimate follows", async () => {
+    await setupHours(ctx, { ...setup, rates: [{ fromWeek: "2026-10-25", cents: 4500 }], weeks: [{ weekStart: "2026-10-25", hours: 40 }, { weekStart: "2026-11-01", hours: 40 }] });
+    const b = await getBudget(ctx, "2026-11");
+    expect(b.hours).toMatchObject({ setup: { seriesKey: KEY, weekStartDay: 0, gapDays: 6 }, rate: { fromWeek: "2026-10-25", cents: 4500 }, model: { points: 1, within: null } });
+    expect(b.paychecks.find((p) => p.date === "2026-11-27")!.source).toBe("hours");
+  });
+
+  it("saves a week's hours with what was there before (for Undo), and counts the win once a week", async () => {
+    expect(await setWeekHours(ctx, "2026-11-08", 34.5)).toEqual({ previous: null });
+    expect(await stored("2026-11-08")).toBe(3450);
+    expect(await setWeekHours(ctx, "2026-11-08", 30)).toEqual({ previous: 34.5 });
+    expect(await hoursWins("week:2026-11-08")).toBe(1);
+    expect((await coming()).estimate!.weeks[0]).toEqual({ weekStart: "2026-11-08", hours: 30, usual: false });
+    expect(await setWeekHours(ctx, "2026-11-08", null)).toEqual({ previous: 30 });
+    expect(await stored("2026-11-08")).toBeUndefined();
+    expect(await hoursWins("week:2026-11-08")).toBe(0);
+  });
+
+  it("refuses hours, weeks, paychecks and rates it can't use", async () => {
+    await expect(setWeekHours(ctx, "2026-11-08", 101)).rejects.toThrow(/hours/i);
+    await expect(setWeekHours(ctx, "2026-11-08", 30.125)).rejects.toThrow(/hours/i);
+    await expect(setWeekHours(ctx, "2026-11-08", -1)).rejects.toThrow(/hours/i);
+    await expect(setWeekHours(ctx, "2026-11-11", 30)).rejects.toThrow(/week/i);
+    await expect(setWeekHours(ctx, "2026-04-05", 30)).rejects.toThrow(/week/i);
+    await expect(setWeekHours(ctx, "2026-12-13", 30)).rejects.toThrow(/week/i);
+    await expect(setupHours(ctx, { ...setup, seriesKey: "in:someone elses payroll", rates: [], weeks: [] })).rejects.toThrow(/paycheck/i);
+    await expect(setupHours(ctx, { ...setup, gapDays: 40, rates: [], weeks: [] })).rejects.toThrow(/weeks/i);
+    await expect(setPayRate(ctx, 50, "2026-11-15")).rejects.toThrow(/rate/i);
+    await expect(setPayRate(ctx, 60_000, "2026-11-15")).rejects.toThrow(/rate/i);
+  });
+
+  it("changes the rate from a week on, with Undo", async () => {
+    expect(await setPayRate(ctx, 5000, "2026-11-15")).toEqual({ previous: null });
+    expect((await getBudget(ctx, "2026-11")).hours.rate).toEqual({ fromWeek: "2026-11-15", cents: 5000 });
+    expect(await setPayRate(ctx, null, "2026-11-15")).toEqual({ previous: 5000 });
+    expect((await getBudget(ctx, "2026-11")).hours.rate).toEqual({ fromWeek: "2026-10-25", cents: 4500 });
+  });
+
+  it("starts over with Undo: clearing hands back everything, and setting up with it restores it", async () => {
+    await setWeekHours(ctx, "2026-11-08", 36);
+    const removed = await clearHours(ctx);
+    expect(removed).toMatchObject({ ...setup, rates: [{ fromWeek: "2026-10-25", cents: 4500 }] });
+    expect(removed!.weeks).toHaveLength(3);
+    expect((await getBudget(ctx, "2026-11")).hours.setup).toBeNull();
+    expect((await coming()).source).toBe("usual");
+    await setupHours(ctx, removed!);
+    expect((await coming()).estimate!.weeks[0]).toEqual({ weekStart: "2026-11-08", hours: 36, usual: false });
+    expect(await clearHours(ctx)).not.toBeNull();
+    expect(await clearHours(ctx)).toBeNull();
+    await setupHours(ctx, removed!);
+  });
+
+  it("only ever touches the person's own hours", async () => {
+    await db.insert(users).values({ id: "hours-other", email: "hours-other@example.com", name: "Other" }).onConflictDoNothing();
+    await db.insert(workHours).values({ id: "other-week", userId: "hours-other", weekStart: "2026-11-08", hundredths: 1000 }).onConflictDoNothing();
+    await setWeekHours(ctx, "2026-11-08", 20);
+    await clearHours(ctx);
+    expect((await db.select().from(workHours).where(eq(workHours.userId, "hours-other")))[0]?.hundredths).toBe(1000);
+    await db.delete(users).where(eq(users.id, "hours-other"));
+  });
+});
+
+describe("the hours routes", () => {
+  // In sample mode every request first readies the sample household for the real today, so these go by it.
+  const none = { params: Promise.resolve({}) };
+  const realToday = demoToday();
+  const week = weekStartOf(realToday, 0);
+  let live: Ctx;
+  beforeAll(async () => {
+    await ensureDemo(db);
+    live = { ...ctx, today: realToday };
+    await setupHours(live, { seriesKey: KEY, weekStartDay: 0, gapDays: 6, rates: [], weeks: [] });
+  });
+  const call = (method: string, path: string, body?: unknown) =>
+    new Request(`http://localhost${path}`, { method, headers: { origin: "http://localhost", host: "localhost", "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+
+  it("saves a week's hours and a rate, and turns junk away", async () => {
+    const saved = await hoursRoute(call("PUT", "/api/hours", { weekStart: week, hours: 31.25 }), none);
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toEqual({ previous: null });
+    expect((await db.select().from(workHours).where(and(eq(workHours.userId, DEMO_USER_ID), eq(workHours.weekStart, week))))[0]?.hundredths).toBe(3125);
+    expect((await hoursRoute(call("PUT", "/api/hours", { weekStart: week, hours: "lots" }), none)).status).toBe(400);
+    expect((await rateRoute(call("PUT", "/api/hours/rate", { fromWeek: week, cents: 4800 }), none)).status).toBe(200);
+    expect((await rateRoute(call("PUT", "/api/hours/rate", { fromWeek: week, cents: 10 }), none)).status).toBe(400);
+  });
+
+  it("starts over and hands back what it removed", async () => {
+    const res = await startOverRoute(call("DELETE", "/api/hours"), none);
+    expect(res.status).toBe(200);
+    expect((await res.json()).removed).toMatchObject({ seriesKey: KEY, rates: [{ fromWeek: week, cents: 4800 }], weeks: [{ weekStart: week, hours: 31.25 }] });
   });
 });
