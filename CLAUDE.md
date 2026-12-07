@@ -105,6 +105,13 @@ for it to be remembered and used whenever an app is built.
   refresh button. Plaid otherwise checks 1 to 4 times a day. The owner agreed to it: it's included on the
   Plaid Trial plan but billed per call on paid plans, so never call it on a schedule or in a loop. New data
   arrives through the webhook; the app looks again 30 and 90 seconds after a pull (`syncNow`).
+- **A new account at a bank already linked (a new SoFi vault) uses no new bank slot.** One sign-in at a bank
+  is one connection (one Plaid Item) covering all its accounts. Plaid's `NEW_ACCOUNTS_AVAILABLE` webhook sets
+  `items.new_accounts_at`; Home's "Needs a look" says "New <bank> account found" (not while the bank needs a
+  new sign-in) and opens `/accounts?add=<id>`, which opens that bank's account picker: Plaid update mode with
+  `account_selection_enabled` (`addAccountsLinkToken`), the same access token, never `assertCanLinkBank` /
+  `claimBankSlot`. Finishing clears the flag and syncs (`clearNewAccounts`). "Choose accounts" is on every
+  working bank on Accounts. Hidden in a partner's look-only view.
 - **Card payments vary and needn't be in full** (the owner pays big balances down over time, and not
   the same amount every month). Paying a card is a transfer, so the amount never changes spending or
   "left to spend" (purchases count when they're made). "Coming up", its total and Nickel's purchase

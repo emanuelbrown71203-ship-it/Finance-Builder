@@ -1,0 +1,1 @@
+ALTER TABLE "items" ADD COLUMN "new_accounts_at" timestamp with time zone;

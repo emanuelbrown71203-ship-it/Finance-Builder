@@ -210,6 +210,10 @@ something new. The webhook verifies Plaid's signature and syncs immediately, and
 screen re-checks our own database every five seconds, so new transactions appear without a
 refresh. "Refresh" in the top bar forces a sync on demand.
 
+When a bank gains an account (a new savings vault, say), Plaid says so and Home shows "New <bank>
+account found". One tap opens that bank's own account picker on the same connection, so it never
+uses another bank slot. "Choose accounts" on You → Accounts does the same at any time.
+
 ## How it's built
 
 - **Next.js 16** (App Router), React 19, TypeScript, Tailwind CSS 4.

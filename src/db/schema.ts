@@ -60,6 +60,8 @@ export const items = pgTable(
     lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
     /** When the person last had Plaid check this bank on demand (pull to refresh): at most every few minutes. */
     refreshedAt: timestamp("refreshed_at", { withTimezone: true }),
+    /** The bank has a new account (a new vault, say) waiting to be added to this same connection. */
+    newAccountsAt: timestamp("new_accounts_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [index("items_user_idx").on(t.userId)],

@@ -5,7 +5,7 @@ import { accounts, balanceSnapshots, holdings, items, transactions, users } from
 import type { Ctx } from "@/server/auth";
 import { decryptSecret, encryptSecret } from "@/server/crypto";
 import { updateTransaction } from "@/server/mutations";
-import { refreshItem, syncAllForUser, syncItem, type PlaidLike } from "@/server/plaid";
+import { addAccountsLinkToken, clearNewAccounts, handleWebhook, refreshItem, syncAllForUser, syncItem, type PlaidLike } from "@/server/plaid";
 import { getNetWorth, getOverview } from "@/server/queries";
 
 /**
@@ -230,5 +230,36 @@ describe("on-demand checks", () => {
     await db.update(items).set({ refreshedAt: null }).where(eq(items.id, ITEM));
     expect(await refreshItem(db, ITEM, client, new Date("2026-11-19T20:00:00Z"))).toBe(false);
     expect(calls.refreshes).toHaveLength(0);
+  });
+});
+
+describe("a new account at a bank already linked (a new SoFi vault)", () => {
+  it("is flagged when the bank says so, and Home says where to add it", async () => {
+    await handleWebhook(db, { webhook_type: "ITEM", webhook_code: "NEW_ACCOUNTS_AVAILABLE", item_id: "plaid-item-1" });
+    const [item] = await db.select().from(items).where(eq(items.id, ITEM));
+    expect(item.newAccountsAt).not.toBeNull();
+    // While the bank needs a new sign-in, that comes first (signing in again offers the new account too).
+    expect((await getOverview(ctx)).attention.some((a) => a.kind === "accounts")).toBe(false);
+    await db.update(items).set({ status: "ok", error: null }).where(eq(items.id, ITEM));
+    const look = (await getOverview(ctx)).attention.find((a) => a.kind === "accounts");
+    expect(look).toEqual({ kind: "accounts", title: "New First Platypus Bank account found", detail: "Tap to add it. Same connection, no extra bank slot.", href: `/accounts?add=${ITEM}` });
+  });
+
+  it("opens the same connection to choose accounts (no new connection), and only the person's own", async () => {
+    const asked: object[] = [];
+    const client = { linkTokenCreate: (request: object) => (asked.push(request), Promise.resolve({ data: { link_token: "link-update-1" } })) } as never;
+    expect(await addAccountsLinkToken(db, USER, ITEM, client)).toBe("link-update-1");
+    expect(asked[0]).toMatchObject({ access_token: "access-sandbox-123", update: { account_selection_enabled: true } });
+    expect(asked[0]).not.toHaveProperty("products");
+    await expect(addAccountsLinkToken(db, "someone-else", ITEM, client)).rejects.toThrow(/wasn’t found/);
+  });
+
+  it("is cleared once the person has chosen, and the accounts are read again", async () => {
+    await clearNewAccounts(db, USER, ITEM);
+    const [item] = await db.select().from(items).where(eq(items.id, ITEM));
+    expect(item.newAccountsAt).toBeNull();
+    expect((await getOverview(ctx)).attention.some((a) => a.kind === "accounts")).toBe(false);
+    // Another person's connection is never touched.
+    await clearNewAccounts(db, "someone-else", ITEM);
   });
 });

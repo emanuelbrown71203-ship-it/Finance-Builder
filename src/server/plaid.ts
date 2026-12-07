@@ -108,6 +108,34 @@ export async function createLinkToken(db: DB, userId: string, itemId?: string): 
   return response.data.link_token;
 }
 
+/**
+ * Opens a bank already linked so the person can choose which of its accounts Passbook sees (a new vault,
+ * say). It's the same connection: no new one is made, so no bank slot is used.
+ */
+export async function addAccountsLinkToken(db: DB, userId: string, itemId: string, client: Pick<PlaidApi, "linkTokenCreate"> = plaidClient()): Promise<string> {
+  const [item] = await db.select().from(items).where(and(eq(items.id, itemId), eq(items.userId, userId))).limit(1);
+  if (!item?.accessTokenEnc) throw new HttpError(404, "That bank wasn’t found.");
+  const config = plaidConfig()!;
+  const response = await call(() =>
+    client.linkTokenCreate({
+      user: { client_user_id: userId },
+      client_name: APP_NAME,
+      language: "en",
+      country_codes: [CountryCode.Us],
+      webhook: config?.webhookUrl,
+      redirect_uri: config?.redirectUri,
+      access_token: decryptSecret(item.accessTokenEnc!, bankOwner(userId)),
+      update: { account_selection_enabled: true },
+    }),
+  );
+  return response.data.link_token;
+}
+
+/** After the person chose accounts: the bank's new-account flag is cleared (their own connection only). */
+export async function clearNewAccounts(db: DB, userId: string, itemId: string): Promise<void> {
+  await db.update(items).set({ newAccountsAt: null }).where(and(eq(items.id, itemId), eq(items.userId, userId)));
+}
+
 export async function exchangePublicToken(db: DB, userId: string, publicToken: string, institution: { id?: string | null; name?: string | null }): Promise<string> {
   const exchange = await call(() => plaidClient().itemPublicTokenExchange({ public_token: publicToken })).catch((error: unknown) => {
     // A token Plaid refuses (expired, already used, made up) is the request's fault, not ours.
@@ -597,7 +625,10 @@ export async function handleWebhook(db: DB, body: { webhook_type?: string; webho
 
   const code = body.webhook_code ?? "";
   if (body.webhook_type === "ITEM") {
-    if (code === "ERROR" || code === "PENDING_EXPIRATION" || code === "PENDING_DISCONNECT") {
+    if (code === "NEW_ACCOUNTS_AVAILABLE") {
+      // A new account (a new vault, say): the person adds it to this same connection from Home or Accounts.
+      await db.update(items).set({ newAccountsAt: new Date() }).where(eq(items.id, item.id));
+    } else if (code === "ERROR" || code === "PENDING_EXPIRATION" || code === "PENDING_DISCONNECT") {
       await db.update(items).set({ status: "needs_reauth", error: body.error?.error_message ?? "Your bank needs you to sign in again." }).where(eq(items.id, item.id));
     } else if (code === "LOGIN_REPAIRED") {
       await syncItem(db, item.id);

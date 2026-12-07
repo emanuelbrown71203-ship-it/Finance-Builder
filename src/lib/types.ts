@@ -166,7 +166,7 @@ export type UpcomingBill = {
 export type NetWorthPoint = { date: ISODate; assets: number; debts: number; net: number };
 
 /** Something on Home that wants the person's attention, with where to go to deal with it. */
-export type AttentionItem = { kind: "bank" | "due" | "price" | "budget" | "pace" | "renewal" | "new" | "save"; title: string; detail: string; href: string };
+export type AttentionItem = { kind: "bank" | "accounts" | "due" | "price" | "budget" | "pace" | "renewal" | "new" | "save"; title: string; detail: string; href: string };
 
 export type Overview = {
   today: ISODate;
@@ -187,7 +187,13 @@ export type Overview = {
   sync: SyncStatus;
 };
 
-export type SyncStatus = { lastSyncedAt: string | null; linkedInstitutions: number; needsAttention: number };
+export type SyncStatus = {
+  lastSyncedAt: string | null;
+  linkedInstitutions: number;
+  needsAttention: number;
+  /** Banks with a new account waiting to be added (same connection). */
+  newAccounts: { id: string; institutionName: string }[];
+};
 
 export type BudgetRow = CategoryBudget;
 
@@ -397,6 +403,8 @@ export type LinkedInstitution = {
   status: string;
   error: string | null;
   lastSyncedAt: string | null;
+  /** The bank has a new account waiting to be added to this connection. */
+  newAccounts: boolean;
   accounts: AccountView[];
 };
 

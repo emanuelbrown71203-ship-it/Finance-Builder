@@ -153,5 +153,6 @@ export const MIGRATION_STATEMENTS: string[] = [
   "ALTER TABLE \"users\" ADD COLUMN \"banks_linked\" integer DEFAULT 0 NOT NULL;",
   "ALTER TABLE \"users\" ADD CONSTRAINT \"users_invited_by_users_id_fk\" FOREIGN KEY (\"invited_by\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE set null ON UPDATE no action;",
   "CREATE UNIQUE INDEX \"shares_owner_one_idx\" ON \"shares\" USING btree (\"owner_id\");",
-  "CREATE UNIQUE INDEX \"shares_viewer_one_idx\" ON \"shares\" USING btree (\"viewer_id\");"
+  "CREATE UNIQUE INDEX \"shares_viewer_one_idx\" ON \"shares\" USING btree (\"viewer_id\");",
+  "ALTER TABLE \"items\" ADD COLUMN \"new_accounts_at\" timestamp with time zone;"
 ];

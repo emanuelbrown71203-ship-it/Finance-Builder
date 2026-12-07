@@ -1,14 +1,14 @@
 "use client";
 
 import { Plus } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { usePlaidLink } from "react-plaid-link";
 import type { Me } from "@/lib/types";
 import { Button, Dialog, ErrorNote } from "./ui";
 import { send, useApi } from "./use-api";
 
 /** Opens Plaid Link once its script is ready, then hands the result to our server. */
-function Launcher({ token, institutionId, onDone, onError }: { token: string; institutionId?: string; onDone: () => void; onError: (message: string) => void }) {
+function Launcher({ token, institutionId, accounts, onDone, onError }: { token: string; institutionId?: string; accounts?: boolean; onDone: () => void; onError: (message: string) => void }) {
   const { open, ready } = usePlaidLink({
     token,
     onSuccess: async (publicToken, metadata) => {
@@ -17,6 +17,7 @@ function Launcher({ token, institutionId, onDone, onError }: { token: string; in
           publicToken,
           institution: { id: metadata.institution?.institution_id, name: metadata.institution?.name },
           repairedInstitutionId: institutionId,
+          accounts,
         });
       } catch (e) {
         onError(e instanceof Error ? e.message : "Couldn’t finish linking. Try again.");
@@ -33,9 +34,10 @@ function Launcher({ token, institutionId, onDone, onError }: { token: string; in
 
 /**
  * "Link a bank" (or, with institutionId, "Sign in again" for a connection
- * that stopped working).
+ * that stopped working; with `accounts` too, "Choose accounts" to add a new one at that bank on the same
+ * connection). `autoStart` opens it as soon as it can (a "New account found" link from Home).
  */
-export function LinkBankButton({ institutionId, children, variant = "primary", size = "md" }: { institutionId?: string; children?: ReactNode; variant?: "primary" | "quiet"; size?: "md" | "sm" }) {
+export function LinkBankButton({ institutionId, accounts, autoStart, children, variant = "primary", size = "md" }: { institutionId?: string; accounts?: boolean; autoStart?: boolean; children?: ReactNode; variant?: "primary" | "quiet"; size?: "md" | "sm" }) {
   const { data: me } = useApi<Me>("/api/me");
   const [token, setToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -50,13 +52,22 @@ export function LinkBankButton({ institutionId, children, variant = "primary", s
     setBusy(true);
     setError(null);
     try {
-      const { linkToken } = await send<{ linkToken: string }>("POST", "/api/plaid/link-token", { institutionId });
+      const { linkToken } = await send<{ linkToken: string }>("POST", "/api/plaid/link-token", { institutionId, accounts });
       setToken(linkToken);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn’t start linking. Try again.");
       setBusy(false);
     }
   };
+
+  const started = useRef(false);
+  useEffect(() => {
+    if (!autoStart || started.current || !me) return;
+    started.current = true;
+    void start();
+    // start reads the latest me; it runs once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoStart, me]);
 
   return (
     <>
@@ -71,6 +82,7 @@ export function LinkBankButton({ institutionId, children, variant = "primary", s
         <Launcher
           token={token}
           institutionId={institutionId}
+          accounts={accounts}
           onError={setError}
           onDone={() => {
             setToken(null);

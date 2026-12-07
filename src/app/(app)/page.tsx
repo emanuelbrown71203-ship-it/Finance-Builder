@@ -95,6 +95,7 @@ function Hero({ data }: { data: Overview }) {
 
 const ATTENTION: Record<AttentionItem["kind"], { icon: LucideIcon; tone: string }> = {
   bank: { icon: Landmark, tone: "bg-canary text-canary-ink" },
+  accounts: { icon: Landmark, tone: "bg-sky text-sky-ink" },
   due: { icon: CalendarClock, tone: "bg-pink text-pink-ink" },
   price: { icon: TagIcon, tone: "bg-canary text-canary-ink" },
   budget: { icon: PieChart, tone: "bg-pink text-pink-ink" },
@@ -127,7 +128,7 @@ function NeedsALook({ items, today }: { items: AttentionItem[]; today: string })
   const recap = useRecapReady(today);
   return (
     <Sheet className="order-3">
-      <SheetHeader title="Needs a look" action={items.length > 0 ? <Tag tone="canary">{items.length}</Tag> : undefined} />
+      <SheetHeader title="Needs a look" action={items.length + (recap ? 1 : 0) > 0 ? <Tag tone="canary">{items.length + (recap ? 1 : 0)}</Tag> : undefined} />
       {recap && (
         <Link href="/recap" onClick={() => markRecapSeen(today)} className="mb-2 flex min-h-[60px] items-center gap-3 rounded-2xl border border-line-soft px-2.5 py-2 active:bg-sunk">
           <span aria-hidden className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-sky text-sky-ink">

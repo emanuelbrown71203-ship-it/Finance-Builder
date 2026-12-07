@@ -83,6 +83,7 @@ export async function getAccounts(ctx: Ctx): Promise<AccountsPayload> {
       status: i.status,
       error: i.error,
       lastSyncedAt: i.lastSyncedAt?.toISOString() ?? null,
+      newAccounts: i.newAccountsAt !== null,
       accounts: all.filter((a) => a.itemId === i.id),
     })),
     manual: all.filter((a) => a.itemId === null && a.id !== appleCard?.accountId),
@@ -91,9 +92,14 @@ export async function getAccounts(ctx: Ctx): Promise<AccountsPayload> {
 }
 
 async function getSyncStatus(ctx: Ctx): Promise<SyncStatus> {
-  const rows = await ctx.db.select({ status: items.status, lastSyncedAt: items.lastSyncedAt }).from(items).where(eq(items.userId, ctx.userId));
+  const rows = await ctx.db.select({ id: items.id, institutionName: items.institutionName, status: items.status, lastSyncedAt: items.lastSyncedAt, newAccountsAt: items.newAccountsAt }).from(items).where(eq(items.userId, ctx.userId));
   const latest = rows.reduce<Date | null>((max, r) => (r.lastSyncedAt && (!max || r.lastSyncedAt > max) ? r.lastSyncedAt : max), null);
-  return { lastSyncedAt: latest?.toISOString() ?? null, linkedInstitutions: rows.length, needsAttention: rows.filter((r) => r.status !== "ok").length };
+  return {
+    lastSyncedAt: latest?.toISOString() ?? null,
+    linkedInstitutions: rows.length,
+    needsAttention: rows.filter((r) => r.status !== "ok").length,
+    newAccounts: rows.filter((r) => r.newAccountsAt !== null && r.status === "ok").map((r) => ({ id: r.id, institutionName: r.institutionName ?? "Your bank" })),
+  };
 }
 
 /* ---------- transactions ---------- */
@@ -993,6 +999,10 @@ export async function getOverview(ctx: Ctx): Promise<Overview> {
   const attention: AttentionItem[] = [];
   if (sync.needsAttention > 0) {
     attention.push({ kind: "bank", title: sync.needsAttention === 1 ? "A bank needs you to sign in again" : `${sync.needsAttention} banks need you to sign in again`, detail: "Until then, new transactions from it won’t show up.", href: "/accounts" });
+  }
+  // A new account (a new vault, say) at a bank already linked: added to the same connection, no new bank slot.
+  for (const bank of sync.newAccounts) {
+    attention.push({ kind: "accounts", title: `New ${bank.institutionName} account found`, detail: "Tap to add it. Same connection, no extra bank slot.", href: `/accounts?add=${encodeURIComponent(bank.id)}` });
   }
   for (const bill of due.filter((b) => diffDays(b.date, ctx.today) <= 2)) {
     attention.push({ kind: "due", title: `${bill.name} is due ${formatDistance(bill.date, ctx.today)}`, detail: `${dollarsExact(-bill.amount)}${bill.share ? ", your part" : bill.estimated ? ", based on past bills" : ""}`, href: bill.kind === "card" ? "/debt" : `/bills?open=${encodeURIComponent(bill.key)}` });

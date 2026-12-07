@@ -4,13 +4,15 @@ import { items } from "@/db/schema";
 import { plaidConfig } from "@/lib/config";
 import { HttpError, readBody, withUser } from "@/server/http";
 import { assertCanLinkBank, claimBankSlot } from "@/server/partners";
-import { exchangePublicToken, syncItem } from "@/server/plaid";
+import { clearNewAccounts, exchangePublicToken, syncItem } from "@/server/plaid";
 
 const Body = z.object({
   publicToken: z.string().min(1),
   institution: z.object({ id: z.string().nullish(), name: z.string().nullish() }).default({}),
   /** Set when the person repaired an existing connection instead of adding one. */
   repairedInstitutionId: z.string().optional(),
+  /** Set when the person chose which of that bank's accounts to include (a new account was waiting). */
+  accounts: z.boolean().optional(),
 });
 
 export const POST = withUser(async (ctx, request) => {
@@ -28,6 +30,8 @@ export const POST = withUser(async (ctx, request) => {
     await claimBankSlot(ctx);
   }
   const itemId = body.repairedInstitutionId ?? (await exchangePublicToken(ctx.db, ctx.userId, body.publicToken, body.institution));
+  // The new account (if any) is chosen now: Home stops pointing at it, and the sync reads the accounts again.
+  if (body.repairedInstitutionId && body.accounts) await clearNewAccounts(ctx.db, ctx.userId, body.repairedInstitutionId);
   await syncItem(ctx.db, itemId);
   return { ok: true };
 });

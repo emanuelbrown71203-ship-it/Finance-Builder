@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
 import { AppleCardSheet } from "@/components/apple-card";
 import { LinkBankButton } from "@/components/link-bank";
 import { Button, Dialog, EmptyState, ErrorNote, PageHeader, Sheet, SheetHeader, Skeleton, Tag } from "@/components/ui";
@@ -17,8 +18,9 @@ function since(iso: string | null, now: number): string {
   return `Updated ${Math.round(minutes / 1440)} days ago`;
 }
 
-function Institution({ institution, now, onRemove }: { institution: LinkedInstitution; now: number; onRemove: () => void }) {
+function Institution({ institution, now, onRemove, add, viewing }: { institution: LinkedInstitution; now: number; onRemove: () => void; add: boolean; viewing: boolean }) {
   const broken = institution.status !== "ok";
+  const found = !broken && institution.newAccounts;
   return (
     <Sheet as="article">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -26,21 +28,33 @@ function Institution({ institution, now, onRemove }: { institution: LinkedInstit
           <h2 className="display text-lead">{institution.institutionName}</h2>
           <p className="mt-1 flex flex-wrap items-center gap-2 text-small text-ink-3">
             {broken ? <Tag tone="canary">{institution.status === "needs_reauth" ? "Needs you to sign in again" : "Couldn’t update"}</Tag> : <Tag tone="mint">Connected</Tag>}
+            {found && <Tag tone="sky">New account found</Tag>}
             <span suppressHydrationWarning>{now > 0 && since(institution.lastSyncedAt, now)}</span>
           </p>
         </div>
-        <div className="flex gap-2">
-          {broken && (
-            <LinkBankButton institutionId={institution.id} size="sm">
-              Sign in again
-            </LinkBankButton>
-          )}
-          <Button size="sm" variant="danger" onClick={onRemove}>
-            Remove
-          </Button>
-        </div>
+        {!viewing && (
+          <div className="flex flex-wrap gap-2">
+            {broken ? (
+              <LinkBankButton institutionId={institution.id} size="sm">
+                Sign in again
+              </LinkBankButton>
+            ) : (
+              <LinkBankButton institutionId={institution.id} accounts autoStart={add} size="sm" variant={found ? "primary" : "quiet"}>
+                Choose accounts
+              </LinkBankButton>
+            )}
+            <Button size="sm" variant="danger" onClick={onRemove}>
+              Remove
+            </Button>
+          </div>
+        )}
       </div>
       {broken && institution.error && <p className="mt-3 rounded-control bg-canary px-3 py-2 text-small text-canary-ink">{institution.error}</p>}
+      {found && (
+        <p className="mt-3 rounded-control bg-sky px-3 py-2 text-small text-sky-ink">
+          {institution.institutionName} has an account Passbook isn’t showing yet (a new vault, say). Tap Choose accounts, tick it, and keep your others ticked. Same connection, so it doesn’t use another bank slot.
+        </p>
+      )}
       <ul className="mt-4 divide-y divide-line-soft border-t border-line-soft">
         {institution.accounts.map((a) => (
           <li key={a.id} className="flex items-baseline justify-between gap-4 py-2.5 last:pb-0">
@@ -64,12 +78,28 @@ function Institution({ institution, now, onRemove }: { institution: LinkedInstit
 }
 
 export default function AccountsPage() {
+  return (
+    <Suspense fallback={<Skeleton className="h-48 rounded-sheet" />}>
+      <Accounts />
+    </Suspense>
+  );
+}
+
+function Accounts() {
   const { data, error, mutate } = useApi<AccountsPayload>("/api/accounts", { refreshInterval: 30_000 });
   const { data: me } = useApi<Me>("/api/me");
   const [removing, setRemoving] = useState<LinkedInstitution | null>(null);
   const [busy, setBusy] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
   const now = useNow(30_000);
+  // From Home's "New account found": open that bank's account picker once, then tidy the address.
+  const params = useSearchParams();
+  const router = useRouter();
+  const [add] = useState(() => params.get("add"));
+  const inAddress = params.has("add");
+  useEffect(() => {
+    if (inAddress) router.replace("/accounts", { scroll: false });
+  }, [inAddress, router]);
 
   if (error && !data) return <ErrorNote message={error.message} onRetry={() => mutate()} />;
   if (!data) {
@@ -97,12 +127,12 @@ export default function AccountsPage() {
 
   return (
     <>
-      <PageHeader title="Accounts" back={{ href: "/you", label: "You" }} lead="The banks, cards, lenders and brokerages feeding Passbook. Add as many as you have." action={<LinkBankButton />} />
+      <PageHeader title="Accounts" back={{ href: "/you", label: "You" }} lead="The banks, cards, lenders and brokerages feeding Passbook. Add as many as you have." action={me?.viewing ? undefined : <LinkBankButton />} />
 
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[1.6fr_1fr]">
         <div className="grid grid-cols-1 gap-5">
           {data.institutions.length > 0 ? (
-            data.institutions.map((i) => <Institution key={i.id} institution={i} now={now} onRemove={() => setRemoving(i)} />)
+            data.institutions.map((i) => <Institution key={i.id} institution={i} now={now} onRemove={() => setRemoving(i)} add={add === i.id && !me?.viewing} viewing={Boolean(me?.viewing)} />)
           ) : (
             <Sheet>
               <EmptyState title="Nothing linked yet" action={<LinkBankButton />}>
