@@ -35,9 +35,10 @@ function Launcher({ token, institutionId, accounts, onDone, onError }: { token: 
 /**
  * "Link a bank" (or, with institutionId, "Sign in again" for a connection
  * that stopped working; with `accounts` too, "Choose accounts" to add a new one at that bank on the same
- * connection). `autoStart` opens it as soon as it can (a "New account found" link from Home).
+ * connection). `autoStart` opens it as soon as it can, each time it turns on (a "New account found" link from
+ * Home); `onAutoStart` then lets the screen tidy its address, which turns it off again.
  */
-export function LinkBankButton({ institutionId, accounts, autoStart, children, variant = "primary", size = "md" }: { institutionId?: string; accounts?: boolean; autoStart?: boolean; children?: ReactNode; variant?: "primary" | "quiet"; size?: "md" | "sm" }) {
+export function LinkBankButton({ institutionId, accounts, autoStart, onAutoStart, children, variant = "primary", size = "md" }: { institutionId?: string; accounts?: boolean; autoStart?: boolean; onAutoStart?: () => void; children?: ReactNode; variant?: "primary" | "quiet"; size?: "md" | "sm" }) {
   const { data: me } = useApi<Me>("/api/me");
   const [token, setToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -62,10 +63,15 @@ export function LinkBankButton({ institutionId, accounts, autoStart, children, v
 
   const started = useRef(false);
   useEffect(() => {
-    if (!autoStart || started.current || !me) return;
+    if (!autoStart) {
+      started.current = false;
+      return;
+    }
+    if (started.current || !me) return;
     started.current = true;
     void start();
-    // start reads the latest me; it runs once.
+    onAutoStart?.();
+    // start reads the latest me; it runs once each time autoStart turns on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoStart, me]);
 

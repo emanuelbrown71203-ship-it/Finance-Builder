@@ -110,8 +110,10 @@ for it to be remembered and used whenever an app is built.
   `items.new_accounts_at`; Home's "Needs a look" says "New <bank> account found" (not while the bank needs a
   new sign-in) and opens `/accounts?add=<id>`, which opens that bank's account picker: Plaid update mode with
   `account_selection_enabled` (`addAccountsLinkToken`), the same access token, never `assertCanLinkBank` /
-  `claimBankSlot`. Finishing clears the flag and syncs (`clearNewAccounts`). "Choose accounts" is on every
-  working bank on Accounts. Hidden in a partner's look-only view.
+  `claimBankSlot`. Finishing clears the flag and syncs with `accountsChosen`: an account Plaid no longer returns
+  right after the person chose was unticked and is removed with its history (never on an ordinary sync, and
+  never when the reply has no accounts). "Choose accounts" is on every working bank on Accounts. The Home line
+  and the buttons are hidden in a partner's look-only view.
 - **Card payments vary and needn't be in full** (the owner pays big balances down over time, and not
   the same amount every month). Paying a card is a transfer, so the amount never changes spending or
   "left to spend" (purchases count when they're made). "Coming up", its total and Nickel's purchase

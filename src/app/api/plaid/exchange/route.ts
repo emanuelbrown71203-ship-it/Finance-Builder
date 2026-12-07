@@ -30,8 +30,10 @@ export const POST = withUser(async (ctx, request) => {
     await claimBankSlot(ctx);
   }
   const itemId = body.repairedInstitutionId ?? (await exchangePublicToken(ctx.db, ctx.userId, body.publicToken, body.institution));
-  // The new account (if any) is chosen now: Home stops pointing at it, and the sync reads the accounts again.
-  if (body.repairedInstitutionId && body.accounts) await clearNewAccounts(ctx.db, ctx.userId, body.repairedInstitutionId);
-  await syncItem(ctx.db, itemId);
+  // Accounts chosen: Home stops pointing at a new one, and the sync reads the accounts again, removing any the
+  // person unticked (Plaid no longer shares them).
+  const accountsChosen = Boolean(body.repairedInstitutionId && body.accounts);
+  if (accountsChosen) await clearNewAccounts(ctx.db, ctx.userId, itemId);
+  await syncItem(ctx.db, itemId, undefined, undefined, { accountsChosen });
   return { ok: true };
 });

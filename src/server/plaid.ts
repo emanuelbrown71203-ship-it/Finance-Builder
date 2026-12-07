@@ -115,7 +115,8 @@ export async function createLinkToken(db: DB, userId: string, itemId?: string): 
 export async function addAccountsLinkToken(db: DB, userId: string, itemId: string, client: Pick<PlaidApi, "linkTokenCreate"> = plaidClient()): Promise<string> {
   const [item] = await db.select().from(items).where(and(eq(items.id, itemId), eq(items.userId, userId))).limit(1);
   if (!item?.accessTokenEnc) throw new HttpError(404, "That bank wasn’t found.");
-  const config = plaidConfig()!;
+  const config = plaidConfig();
+  const accessToken = decryptSecret(item.accessTokenEnc, bankOwner(userId));
   const response = await call(() =>
     client.linkTokenCreate({
       user: { client_user_id: userId },
@@ -124,7 +125,7 @@ export async function addAccountsLinkToken(db: DB, userId: string, itemId: strin
       country_codes: [CountryCode.Us],
       webhook: config?.webhookUrl,
       redirect_uri: config?.redirectUri,
-      access_token: decryptSecret(item.accessTokenEnc!, bankOwner(userId)),
+      access_token: accessToken,
       update: { account_selection_enabled: true },
     }),
   );
@@ -239,7 +240,11 @@ function assetClassFor(securityType: string | null | undefined): string {
   }
 }
 
-export async function syncItem(db: DB, itemId: string, client: PlaidLike = plaidClient(), now: Date = new Date()): Promise<void> {
+/**
+ * `accountsChosen`: the person has just chosen which of this bank's accounts to share ("Choose accounts"), so an
+ * account the bank no longer returns was unticked and is removed with its history. Never on an ordinary update.
+ */
+export async function syncItem(db: DB, itemId: string, client: PlaidLike = plaidClient(), now: Date = new Date(), options: { accountsChosen?: boolean } = {}): Promise<void> {
   const [item] = await db.select().from(items).where(eq(items.id, itemId)).limit(1);
   if (!item?.accessTokenEnc) return;
   const accessToken = decryptSecret(item.accessTokenEnc, bankOwner(item.userId));
@@ -247,7 +252,7 @@ export async function syncItem(db: DB, itemId: string, client: PlaidLike = plaid
   const firstSync = item.cursor === null;
 
   try {
-    const accountMap = await syncAccounts(db, item, accessToken, client);
+    const accountMap = await syncAccounts(db, item, accessToken, client, options.accountsChosen ?? false);
     const cursor = await syncTransactions(db, item, accessToken, accountMap, client, now);
     const accountRows = await db.select().from(accounts).where(eq(accounts.itemId, item.id));
     if (accountRows.some((a) => a.type === "investment")) await syncHoldings(db, item.userId, accessToken, accountMap, client);
@@ -317,8 +322,11 @@ export async function syncAllForUser(db: DB, userId: string, options: { refresh?
   return { refreshing };
 }
 
-/** Upserts the item’s accounts and returns plaid_account_id → our account id. */
-async function syncAccounts(db: DB, item: typeof items.$inferSelect, accessToken: string, client: PlaidLike): Promise<Map<string, string>> {
+/**
+ * Upserts the item’s accounts and returns plaid_account_id → our account id. With `chosen` (the person just chose
+ * which accounts to share), this bank's accounts missing from the reply are removed; a reply with none removes nothing.
+ */
+async function syncAccounts(db: DB, item: typeof items.$inferSelect, accessToken: string, client: PlaidLike, chosen: boolean): Promise<Map<string, string>> {
   const response = await call(() => client.accountsGet({ access_token: accessToken }));
   const existing = await db.select({ id: accounts.id, plaidAccountId: accounts.plaidAccountId }).from(accounts).where(eq(accounts.itemId, item.id));
   const map = new Map(existing.map((a) => [a.plaidAccountId!, a.id]));
@@ -346,6 +354,14 @@ async function syncAccounts(db: DB, item: typeof items.$inferSelect, accessToken
       const newId = crypto.randomUUID();
       await db.insert(accounts).values({ id: newId, userId: item.userId, itemId: item.id, plaidAccountId: a.account_id, ...values });
       map.set(a.account_id, newId);
+    }
+  }
+  const shared = new Set(response.data.accounts.map((a) => a.account_id));
+  if (chosen && shared.size > 0) {
+    for (const [plaidAccountId, id] of map) {
+      if (shared.has(plaidAccountId)) continue;
+      await db.delete(accounts).where(and(eq(accounts.id, id), eq(accounts.itemId, item.id)));
+      map.delete(plaidAccountId);
     }
   }
   return map;

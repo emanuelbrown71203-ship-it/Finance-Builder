@@ -1001,7 +1001,8 @@ export async function getOverview(ctx: Ctx): Promise<Overview> {
     attention.push({ kind: "bank", title: sync.needsAttention === 1 ? "A bank needs you to sign in again" : `${sync.needsAttention} banks need you to sign in again`, detail: "Until then, new transactions from it won’t show up.", href: "/accounts" });
   }
   // A new account (a new vault, say) at a bank already linked: added to the same connection, no new bank slot.
-  for (const bank of sync.newAccounts) {
+  // Not shown to a partner looking (look only): they can't add it.
+  for (const bank of ctx.viewOnly ? [] : sync.newAccounts) {
     attention.push({ kind: "accounts", title: `New ${bank.institutionName} account found`, detail: "Tap to add it. Same connection, no extra bank slot.", href: `/accounts?add=${encodeURIComponent(bank.id)}` });
   }
   for (const bill of due.filter((b) => diffDays(b.date, ctx.today) <= 2)) {

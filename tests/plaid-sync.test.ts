@@ -22,7 +22,7 @@ const now = new Date("2026-11-19T15:00:00Z");
 
 type Page = { added?: object[]; modified?: object[]; removed?: { transaction_id: string }[]; next_cursor: string; has_more?: boolean };
 
-function fakePlaid(script: { pages: Page[]; cardBalance: number; failWith?: string; refreshFails?: string }) {
+function fakePlaid(script: { pages: Page[]; cardBalance: number; failWith?: string; refreshFails?: string; drop?: string[] }) {
   const calls = { cursors: [] as (string | undefined)[], refreshes: [] as string[] };
   const reply = <T,>(data: T) => Promise.resolve({ data }) as never;
   const client: PlaidLike = {
@@ -34,7 +34,7 @@ function fakePlaid(script: { pages: Page[]; cardBalance: number; failWith?: stri
               { account_id: "p-checking", name: "Plaid Checking", mask: "0000", type: "depository", subtype: "checking", balances: { current: 1500.25, available: 1400, limit: null, iso_currency_code: "USD" } },
               { account_id: "p-card", name: "Plaid Credit Card", mask: "3333", type: "credit", subtype: "credit card", balances: { current: script.cardBalance, available: null, limit: 5000, iso_currency_code: "USD" } },
               { account_id: "p-ira", name: "Plaid IRA", mask: "5555", type: "investment", subtype: "ira", balances: { current: 12000, available: null, limit: null, iso_currency_code: "USD" } },
-            ],
+            ].filter((a) => !script.drop?.includes(a.account_id)),
           }),
     transactionsSync: (request: { cursor?: string }) => {
       calls.cursors.push(request.cursor);
@@ -238,11 +238,13 @@ describe("a new account at a bank already linked (a new SoFi vault)", () => {
     await handleWebhook(db, { webhook_type: "ITEM", webhook_code: "NEW_ACCOUNTS_AVAILABLE", item_id: "plaid-item-1" });
     const [item] = await db.select().from(items).where(eq(items.id, ITEM));
     expect(item.newAccountsAt).not.toBeNull();
-    // While the bank needs a new sign-in, that comes first (signing in again offers the new account too).
+    // While the bank needs a new sign-in, that comes first (the flag stays, so Home shows it once that's done).
     expect((await getOverview(ctx)).attention.some((a) => a.kind === "accounts")).toBe(false);
     await db.update(items).set({ status: "ok", error: null }).where(eq(items.id, ITEM));
     const look = (await getOverview(ctx)).attention.find((a) => a.kind === "accounts");
     expect(look).toEqual({ kind: "accounts", title: "New First Platypus Bank account found", detail: "Tap to add it. Same connection, no extra bank slot.", href: `/accounts?add=${ITEM}` });
+    // A partner looking (look only) isn't asked to add it: they can't.
+    expect((await getOverview({ ...ctx, viewOnly: true })).attention.some((a) => a.kind === "accounts")).toBe(false);
   });
 
   it("opens the same connection to choose accounts (no new connection), and only the person's own", async () => {
@@ -254,12 +256,31 @@ describe("a new account at a bank already linked (a new SoFi vault)", () => {
     await expect(addAccountsLinkToken(db, "someone-else", ITEM, client)).rejects.toThrow(/wasn’t found/);
   });
 
-  it("is cleared once the person has chosen, and the accounts are read again", async () => {
+  it("is cleared once the person has chosen, and only for their own connection", async () => {
+    // Another person's call touches nothing.
+    await clearNewAccounts(db, "someone-else", ITEM);
+    expect((await db.select().from(items).where(eq(items.id, ITEM)))[0].newAccountsAt).not.toBeNull();
     await clearNewAccounts(db, USER, ITEM);
     const [item] = await db.select().from(items).where(eq(items.id, ITEM));
     expect(item.newAccountsAt).toBeNull();
     expect((await getOverview(ctx)).attention.some((a) => a.kind === "accounts")).toBe(false);
-    // Another person's connection is never touched.
-    await clearNewAccounts(db, "someone-else", ITEM);
+  });
+
+  it("an account left out of an ordinary update stays; one the person unticked is removed", async () => {
+    const ira = async () => (await db.select().from(accounts).where(eq(accounts.plaidAccountId, "p-ira"))).length;
+    const [{ cursor }] = await db.select({ cursor: items.cursor }).from(items).where(eq(items.id, ITEM));
+    const page = () => [{ next_cursor: cursor! }];
+    // An ordinary update that happens to leave it out: kept (banks drop accounts from a reply now and then).
+    await syncItem(db, ITEM, fakePlaid({ cardBalance: 325, pages: page(), drop: ["p-ira"] }).client, now);
+    expect(await ira()).toBe(1);
+    // Right after choosing, a reply with no accounts at all removes nothing.
+    await syncItem(db, ITEM, fakePlaid({ cardBalance: 325, pages: page(), drop: ["p-checking", "p-card", "p-ira"] }).client, now, { accountsChosen: true });
+    expect(await db.select().from(accounts).where(eq(accounts.itemId, ITEM))).toHaveLength(3);
+    // Right after choosing, one the person unticked goes, with its holdings; the rest stay.
+    await syncItem(db, ITEM, fakePlaid({ cardBalance: 325, pages: page(), drop: ["p-ira"] }).client, now, { accountsChosen: true });
+    expect(await ira()).toBe(0);
+    expect((await db.select().from(accounts).where(eq(accounts.itemId, ITEM))).map((a) => a.plaidAccountId).sort()).toEqual(["p-card", "p-checking"]);
+    expect(await db.select().from(holdings).where(eq(holdings.userId, USER))).toHaveLength(0);
+    expect((await db.select().from(items).where(eq(items.id, ITEM)))[0].status).toBe("ok");
   });
 });

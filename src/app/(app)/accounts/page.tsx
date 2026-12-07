@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useCallback, useState } from "react";
 import { AppleCardSheet } from "@/components/apple-card";
 import { LinkBankButton } from "@/components/link-bank";
 import { Button, Dialog, EmptyState, ErrorNote, PageHeader, Sheet, SheetHeader, Skeleton, Tag } from "@/components/ui";
@@ -18,7 +18,7 @@ function since(iso: string | null, now: number): string {
   return `Updated ${Math.round(minutes / 1440)} days ago`;
 }
 
-function Institution({ institution, now, onRemove, add, viewing }: { institution: LinkedInstitution; now: number; onRemove: () => void; add: boolean; viewing: boolean }) {
+function Institution({ institution, now, onRemove, add, onAdding, viewing }: { institution: LinkedInstitution; now: number; onRemove: () => void; add: boolean; onAdding: () => void; viewing: boolean }) {
   const broken = institution.status !== "ok";
   const found = !broken && institution.newAccounts;
   return (
@@ -39,7 +39,7 @@ function Institution({ institution, now, onRemove, add, viewing }: { institution
                 Sign in again
               </LinkBankButton>
             ) : (
-              <LinkBankButton institutionId={institution.id} accounts autoStart={add} size="sm" variant={found ? "primary" : "quiet"}>
+              <LinkBankButton institutionId={institution.id} accounts autoStart={add} onAutoStart={onAdding} size="sm" variant={found ? "primary" : "quiet"}>
                 Choose accounts
               </LinkBankButton>
             )}
@@ -52,7 +52,7 @@ function Institution({ institution, now, onRemove, add, viewing }: { institution
       {broken && institution.error && <p className="mt-3 rounded-control bg-canary px-3 py-2 text-small text-canary-ink">{institution.error}</p>}
       {found && (
         <p className="mt-3 rounded-control bg-sky px-3 py-2 text-small text-sky-ink">
-          {institution.institutionName} has an account Passbook isn’t showing yet (a new vault, say). Tap Choose accounts, tick it, and keep your others ticked. Same connection, so it doesn’t use another bank slot.
+          {institution.institutionName} has an account Passbook isn’t showing yet (a new vault, say). Tap Choose accounts and tick it. Keep your others ticked: one you untick leaves Passbook with its history. Same connection, so it doesn’t use another bank slot.
         </p>
       )}
       <ul className="mt-4 divide-y divide-line-soft border-t border-line-soft">
@@ -93,13 +93,11 @@ function Accounts() {
   const [removeError, setRemoveError] = useState<string | null>(null);
   const now = useNow(30_000);
   // From Home's "New account found": open that bank's account picker once, then tidy the address.
+  // Each time the address asks (Home's "New account found"), that bank's picker opens; then the address is tidied.
   const params = useSearchParams();
   const router = useRouter();
-  const [add] = useState(() => params.get("add"));
-  const inAddress = params.has("add");
-  useEffect(() => {
-    if (inAddress) router.replace("/accounts", { scroll: false });
-  }, [inAddress, router]);
+  const add = params.get("add");
+  const onAdding = useCallback(() => router.replace("/accounts", { scroll: false }), [router]);
 
   if (error && !data) return <ErrorNote message={error.message} onRetry={() => mutate()} />;
   if (!data) {
@@ -132,10 +130,10 @@ function Accounts() {
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[1.6fr_1fr]">
         <div className="grid grid-cols-1 gap-5">
           {data.institutions.length > 0 ? (
-            data.institutions.map((i) => <Institution key={i.id} institution={i} now={now} onRemove={() => setRemoving(i)} add={add === i.id && !me?.viewing} viewing={Boolean(me?.viewing)} />)
+            data.institutions.map((i) => <Institution key={i.id} institution={i} now={now} onRemove={() => setRemoving(i)} add={add === i.id && !me?.viewing} onAdding={onAdding} viewing={Boolean(me?.viewing)} />)
           ) : (
             <Sheet>
-              <EmptyState title="Nothing linked yet" action={<LinkBankButton />}>
+              <EmptyState title="Nothing linked yet" action={me?.viewing ? undefined : <LinkBankButton />}>
                 Link your main checking account first. Transactions, bills and your monthly plan fill in from there.
               </EmptyState>
             </Sheet>
