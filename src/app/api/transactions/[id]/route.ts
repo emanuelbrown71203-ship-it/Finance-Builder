@@ -7,6 +7,8 @@ const Body = z.object({
   note: z.string().max(500).nullable().optional(),
   /** A name for this transaction only; null puts back the usual one. */
   name: z.string().max(200).nullable().optional(),
+  /** The event or holiday this purchase was for; null takes the tag off. Only a label. */
+  eventId: z.string().max(40).nullable().optional(),
   /** Also use this category for every other charge from the same merchant, now and in future. */
   remember: z.boolean().optional(),
   /** Sent by Undo: takes back the XP the change being undone earned today. */
