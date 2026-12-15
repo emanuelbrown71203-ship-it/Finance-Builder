@@ -5,12 +5,12 @@ import { CATEGORIES, budgetCategories, category, customCategories, isNecessity, 
 import { CategoryEditor } from "./categories";
 import { formatMedium, formatRelativeDay, type ISODate } from "@/lib/dates";
 import { dollarsExact, signedAmount } from "@/lib/money";
-import type { TxView } from "@/lib/types";
+import type { EventsPayload, TxView } from "@/lib/types";
 import { validName } from "@/lib/finance/names";
 import { CategoryIcon } from "./category-icon";
 import { ScopeChoice, renameEvery, renamedMessage, undoRename, type Scope } from "./names";
 import { Button, Dialog, ErrorNote, Field, Input, Select, Tag, cx, toast } from "./ui";
-import { send } from "./use-api";
+import { send, useApi } from "./use-api";
 import { nickelReact } from "./nickel/store";
 import { ChevronDown } from "lucide-react";
 import { PixelIcon } from "./pixel-icons";
@@ -180,6 +180,15 @@ function SwipeRow({ children, label, onAction }: { children: ReactNode; label: s
   );
 }
 
+/** The event or holiday a purchase was for ("DreamCon"), as a small tag that gives way to the name beside it. */
+export function EventTag({ name }: { name: string }) {
+  return (
+    <Tag tone="sky" className="min-w-0 max-w-[9rem] shrink-[2]">
+      <span className="truncate">{name}</span>
+    </Tag>
+  );
+}
+
 function TxRow({ tx, fresh, onOpen, onCategory }: { tx: TxView; fresh: boolean; onOpen: () => void; onCategory: () => void }) {
   return (
     <li className={cx("rounded-2xl", fresh && "arrived")}>
@@ -190,6 +199,7 @@ function TxRow({ tx, fresh, onOpen, onCategory }: { tx: TxView; fresh: boolean; 
             <span className="flex items-center gap-2">
               <span className="truncate font-bold">{tx.name}</span>
               {tx.pending && <Tag>Pending</Tag>}
+              {tx.eventName && <EventTag name={tx.eventName} />}
             </span>
             <span className="block truncate text-small text-ink-3">
               {category(tx.category).label}, {tx.accountName}
@@ -367,6 +377,12 @@ function TxForm({ tx, onClose }: { tx: TxView; onClose: () => void }) {
   const [makingCategory, setMakingCategory] = useState(false);
   const [note, setNote] = useState(tx.note ?? "");
   const [remember, setRemember] = useState(true);
+  // The event or holiday this was for ("DreamCon"): "" is none. A new one is named here and made on Save.
+  const { data: eventList } = useApi<EventsPayload>("/api/events");
+  const [eventId, setEventId] = useState(tx.eventId ?? "");
+  const [newEvent, setNewEvent] = useState<string | null>(null);
+  const events = eventList?.events ?? [];
+  const eventOptions = tx.eventId && tx.eventName && !events.some((e) => e.id === tx.eventId) ? [{ id: tx.eventId, name: tx.eventName }, ...events] : events;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const changed = categoryKey !== tx.category;
@@ -381,11 +397,22 @@ function TxForm({ tx, onClose }: { tx: TxView; onClose: () => void }) {
     setSaving(true);
     setError(null);
     try {
+      // A new event is made first, so the purchase has something to be tagged with. A name already in use is that event.
+      let tag: { id: string; name: string } | null = eventOptions.find((e) => e.id === eventId) ?? null;
+      if (newEvent !== null) {
+        const wanted = newEvent.replace(/\s+/g, " ").trim();
+        if (!wanted) {
+          setSaving(false);
+          return setError("Give the event a name, or pick None.");
+        }
+        tag = eventOptions.find((e) => e.name.toLowerCase() === wanted.toLowerCase()) ?? (await send<{ event: { id: string; name: string } }>("POST", "/api/events", { name: wanted })).event;
+      }
       const renamed = nameChanged && scope === "every" ? await renameEvery(tx.id, typed, exact, true) : null;
-      const body: { category?: string; remember?: boolean; note?: string; name?: string } = {};
+      const body: { category?: string; remember?: boolean; note?: string; name?: string; eventId?: string | null } = {};
       if (changed) Object.assign(body, { category: categoryKey, remember });
       if (note.trim() !== (tx.note ?? "")) body.note = note;
       if (nameChanged && scope === "one") body.name = typed;
+      if ((tag?.id ?? null) !== tx.eventId) body.eventId = tag?.id ?? null;
       const result = Object.keys(body).length > 0 ? await send<{ moved: number; undo: UndoInfo | null }>("PATCH", `/api/transactions/${tx.id}`, body) : null;
 
       const label = category(categoryKey).label;
@@ -393,10 +420,11 @@ function TxForm({ tx, onClose }: { tx: TxView; onClose: () => void }) {
       const parts = [
         renamed ? renamedMessage(typed, renamed.count) : body.name ? `Renamed this one to ${typed}.` : "",
         changed ? (result?.undo ? `Every ${shown} charge goes to ${label} now.` : `Moved to ${label}.`) : "",
-        !renamed && !body.name && !changed && body.note !== undefined ? "Note saved" : "",
+        body.eventId !== undefined ? (tag ? `Tagged ${tag.name}.` : "Tag removed.") : "",
+        !renamed && !body.name && !changed && body.eventId === undefined && body.note !== undefined ? "Note saved" : "",
       ].filter(Boolean);
       if (parts.length > 0) {
-        nickelReact({ type: "task", task: renamed || body.name ? "rename" : changed ? "category" : "note" });
+        nickelReact(renamed || body.name ? { type: "task", task: "rename" } : changed ? { type: "task", task: "category" } : tag && body.eventId ? { type: "task", task: "tag", name: tag.name } : { type: "task", task: "note" });
         toast(parts.join(" "), {
           action: {
             label: "Undo",
@@ -407,6 +435,7 @@ function TxForm({ tx, onClose }: { tx: TxView; onClose: () => void }) {
                   ...(body.category !== undefined ? { category: tx.category } : {}),
                   ...(body.note !== undefined ? { note: tx.note ?? "" } : {}),
                   ...(body.name !== undefined ? { name: tx.customName } : {}),
+                  ...(body.eventId !== undefined ? { eventId: tx.eventId } : {}),
                   ...(result.undo ? { restore: result.undo } : {}),
                 });
               }
@@ -522,6 +551,33 @@ function TxForm({ tx, onClose }: { tx: TxView; onClose: () => void }) {
           </span>
         </label>
       )}
+      <div>
+        <Field label="Event" hint="For an event or holiday, to see later what it cost. Only a label: your budget stays the same.">
+          {(id) => (
+            <Select
+              id={id}
+              value={newEvent !== null ? NEW : eventId}
+              onChange={(e) => {
+                setNewEvent(e.target.value === NEW ? "" : null);
+                if (e.target.value !== NEW) setEventId(e.target.value);
+              }}
+            >
+              <option value="">None</option>
+              {eventOptions.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.name}
+                </option>
+              ))}
+              <option value={NEW}>+ New event…</option>
+            </Select>
+          )}
+        </Field>
+        {newEvent !== null && (
+          <div className="mt-2">
+            <Field label="New event’s name">{(id) => <Input id={id} value={newEvent} onChange={(e) => setNewEvent(e.target.value)} maxLength={40} autoCapitalize="words" enterKeyHint="done" placeholder="DreamCon, Christmas…" autoFocus />}</Field>
+          </div>
+        )}
+      </div>
       <Field label="Note">{(id) => <Input id={id} value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="Add a note for yourself" />}</Field>
       {error && <ErrorNote message={error} />}
       <div className="mt-2 flex flex-wrap justify-end gap-2">

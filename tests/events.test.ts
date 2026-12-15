@@ -235,3 +235,21 @@ describe("events", () => {
     expect((await tx("events-other-tx")).eventId).toBeNull();
   });
 });
+
+describe("how an event's dates and count read", () => {
+  it("says when it was, as shortly as it can", async () => {
+    const { eventWhen, purchases } = await import("@/lib/events");
+    expect(eventWhen(null, null, "2026-12-15")).toBe("No purchases yet");
+    expect(eventWhen("2026-07-24", "2026-07-24", "2026-12-15")).toBe("Jul 24");
+    expect(eventWhen("2026-07-24", "2026-07-27", "2026-12-15")).toBe("Jul 24 to 27");
+    expect(eventWhen("2026-07-30", "2026-08-02", "2026-12-15")).toBe("Jul 30 to Aug 2");
+    // Another year says which.
+    expect(eventWhen("2025-12-20", "2025-12-20", "2026-12-15")).toBe("Dec 20, 2025");
+    expect(eventWhen("2025-12-20", "2025-12-26", "2026-12-15")).toBe("Dec 20 to 26, 2025");
+    expect(eventWhen("2025-11-28", "2025-12-26", "2026-12-15")).toBe("Nov 28 to Dec 26, 2025");
+    expect(eventWhen("2025-12-20", "2026-01-03", "2026-12-15")).toBe("Dec 20, 2025 to Jan 3, 2026");
+    expect(purchases(0)).toBe("No purchases");
+    expect(purchases(1)).toBe("1 purchase");
+    expect(purchases(9)).toBe("9 purchases");
+  });
+});
