@@ -1,0 +1,237 @@
+import { and, eq, inArray } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { getDb, type DB } from "@/db";
+import { accounts, events as eventsTable, playerWins, transactions, users } from "@/db/schema";
+import { seedDemo } from "@/db/seed";
+import { DEMO_USER_ID } from "@/lib/config";
+import type { Ctx } from "@/server/auth";
+import { createEvent, loadEvent, loadEvents, MAX_EVENTS, removeEvent, renameEvent, restoreEvent, restoreTags, tagTransactions } from "@/server/events";
+import { updateTransaction } from "@/server/mutations";
+import { getBudget, getOverview, getTransactions } from "@/server/queries";
+
+/** Event tags ("DreamCon", "Christmas") on the sample household: only a label, with a total. */
+const today = "2026-11-19";
+const OTHER = "events-other";
+let db: DB;
+let ctx: Ctx;
+let other: Ctx;
+let dreamcon = "";
+
+const tx = (id: string) => db.select().from(transactions).where(eq(transactions.id, id)).then((r) => r[0]);
+const tagWins = () => db.select({ ref: playerWins.ref }).from(playerWins).where(and(eq(playerWins.userId, DEMO_USER_ID), eq(playerWins.kind, "tag")));
+const shown = async (id: string) => (await getTransactions(ctx, { q: "Event test", limit: 50, offset: 0 })).transactions.find((t) => t.id === id)!;
+
+beforeAll(async () => {
+  db = await getDb();
+  await seedDemo(db, today, new Date("2026-11-19T20:00:00Z"));
+  ctx = { db, userId: DEMO_USER_ID, user: { id: DEMO_USER_ID, name: "Sam", email: "demo@passbook.local" }, today, demo: true };
+  const [mine] = await db.select({ id: accounts.id }).from(accounts).where(and(eq(accounts.userId, DEMO_USER_ID), eq(accounts.type, "depository"))).limit(1);
+  const row = (id: string, date: string, amount: number, category: string, pending = false) => ({ id, userId: DEMO_USER_ID, accountId: mine.id, date, name: `Event test ${id}`, amount, category, pending });
+  await db.insert(transactions).values([
+    row("event-test-hotel", "2026-11-06", -2_000, "travel"),
+    row("event-test-food", "2026-11-07", -1_000, "dining"),
+    row("event-test-refund", "2026-11-09", 500, "travel"),
+    row("event-test-lastyear", "2025-12-20", -4_000, "shopping"),
+    row("event-test-pending", "2026-11-18", -700, "dining", true),
+    row("event-test-loose", "2026-11-10", -300, "dining"),
+  ]);
+  // Someone else, with a purchase and an event of their own.
+  await db.delete(users).where(eq(users.id, OTHER));
+  await db.insert(users).values({ id: OTHER, email: "events-other@example.com", name: "Riley" });
+  await db.insert(accounts).values({ id: "events-other-acct", userId: OTHER, name: "Checking", institutionName: "Bank", type: "depository" });
+  await db.insert(transactions).values({ id: "events-other-tx", userId: OTHER, accountId: "events-other-acct", date: "2026-11-05", name: "Theirs", amount: -9_900, category: "dining" });
+  other = { db, userId: OTHER, user: { id: OTHER, name: "Riley", email: "events-other@example.com" }, today, demo: false };
+});
+
+afterAll(async () => {
+  await db.delete(users).where(eq(users.id, OTHER));
+  await db.delete(transactions).where(and(eq(transactions.userId, DEMO_USER_ID), inArray(transactions.id, ["event-test-hotel", "event-test-food", "event-test-refund", "event-test-lastyear", "event-test-pending", "event-test-loose"])));
+  await db.delete(eventsTable).where(and(eq(eventsTable.userId, DEMO_USER_ID), inArray(eventsTable.name, ["DreamCon 2026", "Christmas", "Empty one"])));
+  await db.delete(playerWins).where(and(eq(playerWins.userId, DEMO_USER_ID), eq(playerWins.kind, "tag")));
+});
+
+describe("events", () => {
+  it("makes an event with a tidy name, and refuses an empty, long or taken one", async () => {
+    const made = await createEvent(ctx, "  DreamCon  ");
+    expect(made.name).toBe("DreamCon");
+    expect(made.id).toMatch(/^e_[0-9a-f]{12}$/);
+    dreamcon = made.id;
+    await expect(createEvent(ctx, "   ")).rejects.toThrow(/name/i);
+    await expect(createEvent(ctx, "x".repeat(41))).rejects.toThrow(/40/);
+    await expect(createEvent(ctx, "dreamcon")).rejects.toThrow(/already/i);
+    // Someone else may use the same name: names are only unique for one person.
+    expect((await createEvent(other, "DreamCon")).name).toBe("DreamCon");
+  });
+
+  it("keeps at most sixty", async () => {
+    const have = (await loadEvents(ctx)).length;
+    const made: string[] = [];
+    for (let i = have; i < MAX_EVENTS; i++) made.push((await createEvent(ctx, `Filler ${i}`)).id);
+    await expect(createEvent(ctx, "One too many")).rejects.toThrow(/most/i);
+    await db.delete(eventsTable).where(and(eq(eventsTable.userId, DEMO_USER_ID), inArray(eventsTable.id, made)));
+  });
+
+  it("tags a purchase from its editor, shows the tag in lists, and counts as a small win once", async () => {
+    await updateTransaction(ctx, "event-test-hotel", { eventId: dreamcon });
+    expect((await tx("event-test-hotel")).eventId).toBe(dreamcon);
+    expect(await shown("event-test-hotel")).toMatchObject({ eventId: dreamcon, eventName: "DreamCon" });
+    expect(await shown("event-test-loose")).toMatchObject({ eventId: null, eventName: null });
+    expect((await tagWins()).map((w) => w.ref)).toEqual(["tx:event-test-hotel"]);
+    // Taking the tag off and putting it back earns nothing more.
+    await updateTransaction(ctx, "event-test-hotel", { eventId: null });
+    expect((await tx("event-test-hotel")).eventId).toBeNull();
+    await updateTransaction(ctx, "event-test-hotel", { eventId: dreamcon });
+    expect(await tagWins()).toHaveLength(1);
+  });
+
+  it("Undo puts the earlier tag back and takes the win back", async () => {
+    await updateTransaction(ctx, "event-test-food", { eventId: dreamcon });
+    expect(await tagWins()).toHaveLength(2);
+    await updateTransaction(ctx, "event-test-food", { eventId: null, undo: true });
+    expect((await tx("event-test-food")).eventId).toBeNull();
+    expect((await tagWins()).map((w) => w.ref)).toEqual(["tx:event-test-hotel"]);
+  });
+
+  it("never tags with someone else's event, or tags someone else's purchase", async () => {
+    const [theirs] = await db.select({ id: eventsTable.id }).from(eventsTable).where(eq(eventsTable.userId, OTHER));
+    await expect(updateTransaction(ctx, "event-test-loose", { eventId: theirs.id })).rejects.toThrow(/event/i);
+    expect((await tx("event-test-loose")).eventId).toBeNull();
+    await expect(updateTransaction(ctx, "events-other-tx", { eventId: dreamcon })).rejects.toThrow(/found/i);
+    await expect(tagTransactions(ctx, theirs.id, ["event-test-loose"])).rejects.toThrow(/found/i);
+    await expect(loadEvent(ctx, theirs.id)).rejects.toThrow(/found/i);
+    await expect(renameEvent(ctx, theirs.id, "Mine now")).rejects.toThrow(/found/i);
+    await expect(removeEvent(ctx, theirs.id)).rejects.toThrow(/found/i);
+    // A list with someone else's purchase in it tags only the person's own.
+    const done = await tagTransactions(ctx, dreamcon, ["events-other-tx", "event-test-loose"]);
+    expect(done.tagged).toBe(1);
+    expect((await tx("events-other-tx")).eventId).toBeNull();
+    await restoreTags(ctx, done.undo);
+    expect((await tx("event-test-loose")).eventId).toBeNull();
+  });
+
+  it("tags many at once, and Undo puts each back where it was", async () => {
+    const xmas = await createEvent(ctx, "Christmas");
+    await updateTransaction(ctx, "event-test-lastyear", { eventId: xmas.id });
+    const before = (await tagWins()).length;
+    const done = await tagTransactions(ctx, dreamcon, ["event-test-hotel", "event-test-food", "event-test-refund", "event-test-lastyear", "event-test-pending", "no-such-purchase"]);
+    // The hotel was already in DreamCon, so four changed.
+    expect(done.tagged).toBe(4);
+    expect((await tagWins()).length).toBe(before + 3); // last year's already earned its win
+    for (const id of ["event-test-food", "event-test-refund", "event-test-lastyear", "event-test-pending"]) expect((await tx(id)).eventId).toBe(dreamcon);
+    await restoreTags(ctx, done.undo);
+    expect((await tx("event-test-lastyear")).eventId).toBe(xmas.id);
+    expect((await tx("event-test-food")).eventId).toBeNull();
+    expect((await tx("event-test-hotel")).eventId).toBe(dreamcon);
+    expect((await tagWins()).length).toBe(before);
+    // Undo leaves alone a purchase that was moved on since.
+    const again = await tagTransactions(ctx, dreamcon, ["event-test-food", "event-test-refund"]);
+    await updateTransaction(ctx, "event-test-refund", { eventId: xmas.id });
+    await restoreTags(ctx, again.undo);
+    expect((await tx("event-test-refund")).eventId).toBe(xmas.id);
+    expect((await tx("event-test-food")).eventId).toBeNull();
+    await expect(tagTransactions(ctx, dreamcon, Array.from({ length: 201 }, (_, i) => `x${i}`))).rejects.toThrow(/200/);
+  });
+
+  it("adds an event up: money out, less what came back, whatever the category, pending too", async () => {
+    await tagTransactions(ctx, dreamcon, ["event-test-hotel", "event-test-food", "event-test-refund", "event-test-lastyear", "event-test-pending"]);
+    const e = await loadEvent(ctx, dreamcon);
+    expect(e).toMatchObject({ id: dreamcon, name: "DreamCon", total: 2_000 + 1_000 - 500 + 4_000 + 700, count: 5, first: "2025-12-20", last: "2026-11-18" });
+    expect(e.byCategory).toEqual([
+      { category: "shopping", total: 4_000, count: 1 },
+      { category: "dining", total: 1_700, count: 2 },
+      { category: "travel", total: 1_500, count: 2 },
+    ]);
+    expect(e.byYear).toEqual([
+      { year: "2026", total: 3_200, count: 4 },
+      { year: "2025", total: 4_000, count: 1 },
+    ]);
+    expect(e.transactions.map((t) => t.id)).toEqual(["event-test-pending", "event-test-refund", "event-test-food", "event-test-hotel", "event-test-lastyear"]);
+    expect(e.transactions[0]).toMatchObject({ eventId: dreamcon, eventName: "DreamCon", pending: true });
+    const listed = (await loadEvents(ctx)).find((v) => v.id === dreamcon)!;
+    expect(listed).toEqual({ id: dreamcon, name: "DreamCon", total: 7_200, count: 5, first: "2025-12-20", last: "2026-11-18" });
+  });
+
+  it("an event with nothing in it reads as nothing, and one holding only a refund reads as money back", async () => {
+    const empty = await createEvent(ctx, "Empty one");
+    expect(await loadEvent(ctx, empty.id)).toMatchObject({ total: 0, count: 0, first: null, last: null, byCategory: [], byYear: [], transactions: [] });
+    expect((await loadEvents(ctx)).find((v) => v.id === empty.id)).toMatchObject({ total: 0, count: 0, first: null, last: null });
+    await updateTransaction(ctx, "event-test-refund", { eventId: empty.id });
+    expect(await loadEvent(ctx, empty.id)).toMatchObject({ total: -500, count: 1, first: "2026-11-09" });
+    await updateTransaction(ctx, "event-test-refund", { eventId: dreamcon });
+  });
+
+  it("lists events with the latest activity first: a new one with nothing yet, then by the last purchase", async () => {
+    const xmas = (await loadEvents(ctx)).find((e) => e.name === "Christmas")!;
+    await updateTransaction(ctx, "event-test-lastyear", { eventId: xmas.id });
+    const names = (await loadEvents(ctx)).map((e) => e.name).filter((n) => ["DreamCon", "Christmas", "Empty one"].includes(n));
+    expect(names).toEqual(["Empty one", "DreamCon", "Christmas"]);
+    // Never someone else's.
+    expect((await loadEvents(other)).map((e) => e.name)).toEqual(["DreamCon"]);
+    await updateTransaction(ctx, "event-test-lastyear", { eventId: dreamcon });
+  });
+
+  it("is only a label: the budget and what's free to spend don't move", async () => {
+    const [budget, overview] = [await getBudget(ctx, "2026-11"), await getOverview(ctx)];
+    await updateTransaction(ctx, "event-test-loose", { eventId: dreamcon });
+    const [after, overviewAfter] = [await getBudget(ctx, "2026-11"), await getOverview(ctx)];
+    expect(after.plan).toEqual(budget.plan);
+    expect(after.rows).toEqual(budget.rows);
+    expect(after.totalSpent).toBe(budget.totalSpent);
+    expect(after.monthPlan).toEqual(budget.monthPlan);
+    expect(overviewAfter.plan).toEqual(overview.plan);
+    await updateTransaction(ctx, "event-test-loose", { eventId: null, undo: true });
+  });
+
+  it("keeps the tag when a pending charge settles", async () => {
+    await db.update(transactions).set({ pending: false, amount: -750, date: "2026-11-19" }).where(eq(transactions.id, "event-test-pending"));
+    expect((await tx("event-test-pending")).eventId).toBe(dreamcon);
+    await db.update(transactions).set({ pending: true, amount: -700, date: "2026-11-18" }).where(eq(transactions.id, "event-test-pending"));
+  });
+
+  it("renames, refusing another event's name but allowing its own in another case", async () => {
+    await expect(renameEvent(ctx, dreamcon, "christmas")).rejects.toThrow(/already/i);
+    expect(await renameEvent(ctx, dreamcon, "DREAMCON")).toEqual({ previous: "DreamCon" });
+    expect(await renameEvent(ctx, dreamcon, " DreamCon 2026 ")).toEqual({ previous: "DREAMCON" });
+    expect((await loadEvent(ctx, dreamcon)).name).toBe("DreamCon 2026");
+    await expect(renameEvent(ctx, dreamcon, "")).rejects.toThrow(/name/i);
+  });
+
+  it("removes an event leaving its purchases, and Undo brings it and its tags back", async () => {
+    const xmas = (await loadEvents(ctx)).find((e) => e.name === "Christmas")!;
+    const undo = await removeEvent(ctx, dreamcon);
+    expect(undo).toMatchObject({ id: dreamcon, name: "DreamCon 2026" });
+    expect(undo.transactionIds.sort()).toEqual(["event-test-food", "event-test-hotel", "event-test-lastyear", "event-test-pending", "event-test-refund"].sort());
+    expect((await tx("event-test-hotel")).eventId).toBeNull();
+    expect((await tx("event-test-hotel")).amount).toBe(-2_000);
+    expect((await loadEvents(ctx)).some((e) => e.id === dreamcon)).toBe(false);
+    // One of them is tagged to something else before Undo: it keeps the newer tag.
+    await updateTransaction(ctx, "event-test-lastyear", { eventId: xmas.id });
+    await restoreEvent(ctx, undo);
+    expect((await loadEvent(ctx, dreamcon)).count).toBe(4);
+    expect((await tx("event-test-lastyear")).eventId).toBe(xmas.id);
+    expect((await tx("event-test-hotel")).eventId).toBe(dreamcon);
+    // Undo twice changes nothing more.
+    await restoreEvent(ctx, undo);
+    expect((await loadEvents(ctx)).filter((e) => e.id === dreamcon)).toHaveLength(1);
+  });
+
+  it("Undo of a removal can't take over someone else's event or purchases", async () => {
+    const [theirs] = await db.select().from(eventsTable).where(eq(eventsTable.userId, OTHER));
+    await expect(restoreEvent(ctx, { id: theirs.id, name: "Borrowed", createdAt: new Date().toISOString(), transactionIds: ["events-other-tx"] })).rejects.toThrow();
+    expect((await tx("events-other-tx")).eventId).toBeNull();
+    expect((await db.select().from(eventsTable).where(eq(eventsTable.id, theirs.id)))[0].userId).toBe(OTHER);
+    await expect(restoreEvent(ctx, { id: "not-an-event-id", name: "Odd", createdAt: "x", transactionIds: [] })).rejects.toThrow();
+    // A made-up id of the right shape is the person's own new event, and only tags their own purchases.
+    await restoreEvent(ctx, { id: "e_0123456789ab", name: "Empty two", createdAt: "not a date", transactionIds: ["events-other-tx", "event-test-loose"] });
+    expect((await tx("events-other-tx")).eventId).toBeNull();
+    expect((await tx("event-test-loose")).eventId).toBe("e_0123456789ab");
+    await removeEvent(ctx, "e_0123456789ab");
+  });
+
+  it("a removed account's event, or a removed person's, leaves nothing behind", async () => {
+    const made = await createEvent(other, "Going away");
+    await updateTransaction(other, "events-other-tx", { eventId: made.id });
+    await db.delete(eventsTable).where(eq(eventsTable.id, made.id));
+    expect((await tx("events-other-tx")).eventId).toBeNull();
+  });
+});

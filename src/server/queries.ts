@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, gte, ilike, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
-import { accounts, balanceSnapshots, budgets, debtPlans, goalDeposits, goals, holdings, incomeAdjustments, items, payRates, paySetup, playerWins, recurringOverrides, savingMarks, transactions, userSettings, workHours, type Account } from "@/db/schema";
+import { accounts, balanceSnapshots, budgets, debtPlans, events, goalDeposits, goals, holdings, incomeAdjustments, items, payRates, paySetup, playerWins, recurringOverrides, savingMarks, transactions, userSettings, workHours, type Account } from "@/db/schema";
 import { category, isNecessity } from "@/lib/categories";
 import { DEFAULT_TIMEZONE } from "@/lib/config";
 import { addDays, addMonths, addMonthsToMonth, dayOfMonth, daysInMonth, diffDays, eachDay, formatDistance, formatShort, monthEnd, monthName, monthOf, monthStart, todayIn, weekday, type ISODate } from "@/lib/dates";
@@ -104,7 +104,8 @@ async function getSyncStatus(ctx: Ctx): Promise<SyncStatus> {
 
 /* ---------- transactions ---------- */
 
-const txColumns = {
+/** What a purchase needs for the screen. Select with `withTxJoins`, which brings the account and the event's name. */
+export const txColumns = {
   id: transactions.id,
   date: transactions.date,
   name: transactions.name,
@@ -114,6 +115,8 @@ const txColumns = {
   pending: transactions.pending,
   note: transactions.note,
   customName: transactions.customName,
+  eventId: transactions.eventId,
+  eventName: events.name,
   accountId: transactions.accountId,
   accountName: accounts.name,
   accountMask: accounts.mask,
@@ -121,8 +124,11 @@ const txColumns = {
   createdAt: transactions.createdAt,
 };
 
+/** A purchase's event, for its name: only ever the same person's. */
+export const eventJoin = and(eq(events.id, transactions.eventId), eq(events.userId, transactions.userId));
+
 type TxRow = Omit<TxView, "createdAt" | "bankName" | "nameSource" | "ruleId" | "ruleExact" | "roundUp"> & { createdAt: Date; accountType: string };
-const txView = ({ accountType, ...r }: TxRow, nameFor: Namer): TxView => {
+export const txView = ({ accountType, ...r }: TxRow, nameFor: Namer): TxView => {
   const named = nameFor(r);
   // A round-up reads as one ("Round-up from Ingles Markets"), unless the person named it themselves.
   const roundUp = isRoundUp({ ...r, accountType });
@@ -166,6 +172,7 @@ export async function getTransactions(
       .select(txColumns)
       .from(transactions)
       .innerJoin(accounts, eq(accounts.id, transactions.accountId))
+      .leftJoin(events, eventJoin)
       .where(where)
       .orderBy(desc(transactions.date), desc(transactions.createdAt), desc(transactions.id))
       .limit(filter.limit)
@@ -187,6 +194,7 @@ async function recentTransactions(ctx: Ctx, limit: number): Promise<TxView[]> {
       .select(txColumns)
       .from(transactions)
       .innerJoin(accounts, eq(accounts.id, transactions.accountId))
+      .leftJoin(events, eventJoin)
       .where(eq(transactions.userId, ctx.userId))
       .orderBy(desc(transactions.date), desc(transactions.createdAt), desc(transactions.id))
       .limit(limit),

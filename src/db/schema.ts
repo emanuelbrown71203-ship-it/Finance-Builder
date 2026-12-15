@@ -98,6 +98,22 @@ export const accounts = pgTable(
   (t) => [index("accounts_user_idx").on(t.userId)],
 );
 
+/**
+ * An event or holiday the owner tags purchases with ("DreamCon", "Christmas"), to see what it cost.
+ * Only a label: nothing that plans the month reads it.
+ */
+export const events = pgTable(
+  "events",
+  {
+    /** "e_" and random letters. */
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("events_user_idx").on(t.userId)],
+);
+
 export const transactions = pgTable(
   "transactions",
   {
@@ -118,6 +134,8 @@ export const transactions = pgTable(
     note: text("note"),
     /** A name the owner gave this one transaction. Wins over name rules; syncs never touch it. */
     customName: text("custom_name"),
+    /** The event this purchase was for, if the owner tagged it. Removing the event only clears the tag. */
+    eventId: text("event_id").references(() => events.id, { onDelete: "set null" }),
     /** When this row first reached us. Drives the live feed ordering. */
     createdAt: createdAt(),
   },
@@ -125,6 +143,7 @@ export const transactions = pgTable(
     index("tx_user_date_idx").on(t.userId, t.date),
     index("tx_user_created_idx").on(t.userId, t.createdAt),
     index("tx_account_idx").on(t.accountId),
+    index("tx_event_idx").on(t.eventId),
   ],
 );
 

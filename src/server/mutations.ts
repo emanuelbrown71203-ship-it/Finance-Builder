@@ -2,6 +2,7 @@ import { and, eq, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import { accounts, balanceSnapshots, budgets, categoryRules, debtPlans, goalDeposits, goals, incomeAdjustments, payRates, paySetup, recurringOverrides, savingMarks, transactions, userSettings, workHours } from "@/db/schema";
 import { category as categoryOf } from "@/lib/categories";
 import { isUsableCategory } from "./categories";
+import { ownEvent } from "./events";
 import { addDays, diffDays, formatShort, monthOf, weekday } from "@/lib/dates";
 import type { PayRate, WeekStartDay, WorkWeek } from "@/lib/finance/paycheck-hours";
 import { cleanName, validName } from "@/lib/finance/names";
@@ -24,13 +25,16 @@ const MAX_RULES = 500;
 export async function updateTransaction(
   ctx: Ctx,
   id: string,
-  patch: { category?: string; note?: string | null; name?: string | null; remember?: boolean; restore?: RememberUndo; undo?: boolean },
+  patch: { category?: string; note?: string | null; name?: string | null; eventId?: string | null; remember?: boolean; restore?: RememberUndo; undo?: boolean },
 ): Promise<{ moved: number; undo: RememberUndo | null }> {
   if (patch.category !== undefined && !(await isUsableCategory(ctx, patch.category))) throw new HttpError(400, "Unknown category.");
   const [tx] = await ctx.db.select().from(transactions).where(and(eq(transactions.id, id), eq(transactions.userId, ctx.userId))).limit(1);
   if (!tx) throw new HttpError(404, "Transaction not found.");
+  // An event tag ("DreamCon") is only a label, and only ever one of the person's own events.
+  if (patch.eventId != null && !(await ownEvent(ctx, patch.eventId))) throw new HttpError(400, "That event wasn’t found.");
 
   const set: Partial<typeof transactions.$inferInsert> = {};
+  if (patch.eventId !== undefined) set.eventId = patch.eventId;
   if (patch.category !== undefined) Object.assign(set, { category: patch.category, categoryLocked: true });
   if (patch.note !== undefined) set.note = patch.note?.trim() || null;
   // A name for just this transaction. Empty puts back the usual name.
@@ -46,11 +50,14 @@ export async function updateTransaction(
     if (patch.category !== undefined) await takeBack(ctx, "sort", `tx:${tx.id}`);
     if (patch.name !== undefined) await takeBack(ctx, "rename", `tx:${tx.id}`);
     if (patch.note !== undefined) await takeBack(ctx, "note", `tx:${tx.id}`);
+    // Back to no tag takes the win back; back to an earlier tag keeps the win that one earned.
+    if (patch.eventId === null) await takeBack(ctx, "tag", `tx:${tx.id}`);
   } else {
     const shown = set.customName ?? tx.customName ?? cleanName(tx.name);
     if (set.category !== undefined && set.category !== tx.category) await win(ctx, "sort", `tx:${tx.id}`, shown);
     if (set.customName && set.customName !== tx.customName) await win(ctx, "rename", `tx:${tx.id}`, shown);
     if (set.note && set.note !== tx.note) await win(ctx, "note", `tx:${tx.id}`, shown);
+    if (set.eventId && set.eventId !== tx.eventId) await win(ctx, "tag", `tx:${tx.id}`, shown);
   }
 
   const key = merchantKey(tx.name);

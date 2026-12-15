@@ -42,6 +42,9 @@ export type TxView = {
   bankName: string;
   /** A name given to this one transaction only. */
   customName: string | null;
+  /** The event or holiday this purchase is tagged with ("DreamCon"), if any. Only a label. */
+  eventId: string | null;
+  eventName: string | null;
   /** Where `name` came from: a one-off name, a name rule, the automatic tidy-up, or the bank as is. */
   nameSource: NameSource;
   ruleId: string | null;
@@ -280,6 +283,30 @@ export type BudgetPayload = {
   /** This month and later ones: the month split at each payday, with a forecast of spending. */
   ahead: MonthAhead | null;
 };
+
+/** An event or holiday purchases are tagged with, and what it has cost so far. */
+export type EventView = {
+  id: string;
+  name: string;
+  /** Everything tagged added up: money out, less anything tagged that came back. Whole cents. */
+  total: number;
+  count: number;
+  /** The first and last days something tagged was bought. Null with nothing tagged yet. */
+  first: ISODate | null;
+  last: ISODate | null;
+};
+
+export type EventDetail = EventView & {
+  /** Largest first. */
+  byCategory: { category: string; total: number; count: number }[];
+  /** Newest first: "Christmas" used again next year shows each year's total. */
+  byYear: { year: string; total: number; count: number }[];
+  /** Newest first. */
+  transactions: TxView[];
+};
+
+export type EventsPayload = { today: ISODate; events: EventView[] };
+export type EventPayload = { today: ISODate; event: EventDetail };
 
 export type TransactionsPayload = {
   today: ISODate;

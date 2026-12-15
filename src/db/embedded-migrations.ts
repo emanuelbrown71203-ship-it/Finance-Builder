@@ -154,5 +154,11 @@ export const MIGRATION_STATEMENTS: string[] = [
   "ALTER TABLE \"users\" ADD CONSTRAINT \"users_invited_by_users_id_fk\" FOREIGN KEY (\"invited_by\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE set null ON UPDATE no action;",
   "CREATE UNIQUE INDEX \"shares_owner_one_idx\" ON \"shares\" USING btree (\"owner_id\");",
   "CREATE UNIQUE INDEX \"shares_viewer_one_idx\" ON \"shares\" USING btree (\"viewer_id\");",
-  "ALTER TABLE \"items\" ADD COLUMN \"new_accounts_at\" timestamp with time zone;"
+  "ALTER TABLE \"items\" ADD COLUMN \"new_accounts_at\" timestamp with time zone;",
+  "CREATE TABLE \"events\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"user_id\" text NOT NULL,\n\t\"name\" text NOT NULL,\n\t\"created_at\" timestamp with time zone DEFAULT now() NOT NULL\n);",
+  "ALTER TABLE \"transactions\" ADD COLUMN \"event_id\" text;",
+  "ALTER TABLE \"events\" ADD CONSTRAINT \"events_user_id_users_id_fk\" FOREIGN KEY (\"user_id\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;",
+  "CREATE INDEX \"events_user_idx\" ON \"events\" USING btree (\"user_id\");",
+  "ALTER TABLE \"transactions\" ADD CONSTRAINT \"transactions_event_id_events_id_fk\" FOREIGN KEY (\"event_id\") REFERENCES \"public\".\"events\"(\"id\") ON DELETE set null ON UPDATE no action;",
+  "CREATE INDEX \"tx_event_idx\" ON \"transactions\" USING btree (\"event_id\");"
 ];
