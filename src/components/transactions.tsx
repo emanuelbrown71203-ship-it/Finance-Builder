@@ -180,16 +180,16 @@ function SwipeRow({ children, label, onAction }: { children: ReactNode; label: s
   );
 }
 
-/** The event or holiday a purchase was for ("DreamCon"), as a small tag that gives way to the name beside it. */
+/** The event or holiday a purchase was for ("DreamCon"), as a small tag. A long name is cut short. */
 export function EventTag({ name }: { name: string }) {
   return (
-    <Tag tone="sky" className="min-w-0 max-w-[9rem] shrink-[2]">
+    <Tag tone="sky" className="min-w-0 max-w-[9rem] shrink-0">
       <span className="truncate">{name}</span>
     </Tag>
   );
 }
 
-function TxRow({ tx, fresh, onOpen, onCategory }: { tx: TxView; fresh: boolean; onOpen: () => void; onCategory: () => void }) {
+function TxRow({ tx, fresh, onOpen, onCategory, showEvent }: { tx: TxView; fresh: boolean; onOpen: () => void; onCategory: () => void; showEvent: boolean }) {
   return (
     <li className={cx("rounded-2xl", fresh && "arrived")}>
       <SwipeRow label="Category" onAction={onCategory}>
@@ -199,10 +199,13 @@ function TxRow({ tx, fresh, onOpen, onCategory }: { tx: TxView; fresh: boolean; 
             <span className="flex items-center gap-2">
               <span className="truncate font-bold">{tx.name}</span>
               {tx.pending && <Tag>Pending</Tag>}
-              {tx.eventName && <EventTag name={tx.eventName} />}
             </span>
-            <span className="block truncate text-small text-ink-3">
-              {category(tx.category).label}, {tx.accountName}
+            {/* The event tag sits on the second line, so it never squeezes the name. */}
+            <span className="flex min-w-0 items-center gap-1.5 text-small text-ink-3">
+              {showEvent && tx.eventName && <EventTag name={tx.eventName} />}
+              <span className="truncate">
+                {category(tx.category).label}, {tx.accountName}
+              </span>
             </span>
           </span>
           <Amount cents={tx.amount} neutral={tx.category === "transfer"} />
@@ -212,7 +215,7 @@ function TxRow({ tx, fresh, onOpen, onCategory }: { tx: TxView; fresh: boolean; 
   );
 }
 
-export function TxList({ transactions, today, grouped = true }: { transactions: TxView[]; today: ISODate; grouped?: boolean }) {
+export function TxList({ transactions, today, grouped = true, hideEvent = false }: { transactions: TxView[]; today: ISODate; grouped?: boolean; /** Inside an event's own screen, where every row has the same tag. */ hideEvent?: boolean }) {
   const fresh = useArrivals(transactions);
   const [openId, setOpenId] = useState<string | null>(null);
   const [pickId, setPickId] = useState<string | null>(null);
@@ -225,7 +228,7 @@ export function TxList({ transactions, today, grouped = true }: { transactions: 
     if (last && last.date === t.date) last.rows.push(t);
     else days.push({ date: t.date, rows: [t] });
   }
-  const row = (t: TxView) => <TxRow key={t.id} tx={t} fresh={fresh.has(t.id)} onOpen={() => setOpenId(t.id)} onCategory={() => setPickId(t.id)} />;
+  const row = (t: TxView) => <TxRow key={t.id} tx={t} fresh={fresh.has(t.id)} onOpen={() => setOpenId(t.id)} onCategory={() => setPickId(t.id)} showEvent={!hideEvent} />;
   // A day's round-ups into (or out of) one account show as one line, opened to see each.
   const rows = (list: TxView[]) => {
     const out: ReactNode[] = [];

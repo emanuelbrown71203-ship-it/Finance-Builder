@@ -99,16 +99,19 @@ export function EventsList({ viewing }: { viewing: boolean }) {
           <ul className="grid grid-cols-1 gap-3">
             {data.events.map((e) => (
               <li key={e.id}>
-                <Link href={`/events?open=${e.id}`} className="edge flex min-h-[72px] items-center gap-3 rounded-sheet bg-sheet p-4 shadow-card transition-colors hover:bg-sunk active:bg-sunk">
-                  <span aria-hidden className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-[var(--c-budget)] text-sheet">
-                    <PixelIcon name="event" size={20} />
+                {/* Two rows, so a long name and the amount never fight for the same line on a phone. */}
+                <Link href={`/events?open=${e.id}`} className="edge block rounded-sheet bg-sheet p-4 shadow-card transition-colors hover:bg-sunk active:bg-sunk">
+                  <span className="flex items-center gap-3">
+                    <span aria-hidden className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-[var(--c-budget)] text-sheet">
+                      <PixelIcon name="event" size={20} />
+                    </span>
+                    <span className="display line-clamp-2 min-w-0 flex-1 break-words text-[1.0625rem] leading-snug">{e.name}</span>
+                    <ChevronRight size={16} className="shrink-0 text-ink-3" aria-hidden />
                   </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="display block truncate text-[1.0625rem]">{e.name}</span>
-                    <span className="block truncate text-small text-ink-3">{summary(e, data.today)}</span>
+                  <span className="mt-3 flex items-baseline justify-between gap-3">
+                    <span className="min-w-0 truncate text-small text-ink-3">{summary(e, data.today)}</span>
+                    <span className="figure tabular shrink-0 text-[1.25rem]">{cost(e.total)}</span>
                   </span>
-                  <span className="figure tabular shrink-0 text-[1.0625rem]">{cost(e.total)}</span>
-                  <ChevronRight size={16} className="shrink-0 text-ink-3" aria-hidden />
                 </Link>
               </li>
             ))}
@@ -238,7 +241,7 @@ export function EventScreen({ id, viewing }: { id: string; viewing: boolean }) {
             </EmptyState>
           ) : (
             <>
-              <TxList transactions={event.transactions} today={data!.today} />
+              <TxList transactions={event.transactions} today={data!.today} hideEvent />
               {event.count > event.transactions.length && <p className="mt-3 text-small text-ink-3">Showing the latest {event.transactions.length}. The total counts all {event.count}.</p>}
             </>
           )}
