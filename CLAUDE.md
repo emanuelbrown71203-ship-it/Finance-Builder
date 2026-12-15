@@ -93,8 +93,21 @@ for it to be remembered and used whenever an app is built.
   Everything else). `category()` knows them everywhere: in the browser once `/api/me` loads, and on the
   server because `withUser` runs each request inside the person's own (`src/server/category-scope.ts`).
   Saving a category checks it's built in or the person's own (`isUsableCategory`).
+- **Event tags are only a label** (the owner's rule: "DreamCon", "Christmas"). A purchase can carry one
+  event (`transactions.event_id` → `events`, the person's own, names unique ignoring case, at most 60), set
+  from the transaction editor ("Event", with "+ New event…") or in bulk from the event's own screen ("Add
+  purchases", up to 200 at a time). **Nothing under `src/lib/finance/` may read it**: budgets, bills, the
+  plan and "free to spend" are the same with or without a tag (a test checks the budget doesn't move). An
+  event's total is the money out less money back over its tagged purchases, any category, pending included
+  (`src/server/events.ts`: `loadEvents`, `loadEvent`, with where it went and year by year). Spending has an
+  Events tab (`/events`, one event at `/events?open=<id>` with Back). Tagging, renaming and removing all have
+  Undo (removing an event untags its purchases and Undo puts both back); every write checks the event and
+  the purchases are the person's own (`ownEvent`); the tag stays when a pending charge settles or a
+  statement confirms an Apple Card tap. Tagging is a win (`tag`). Nickel answers "how much did I spend on
+  DreamCon?" (`eventAnswer`). The partner's look-only view can read events, never change them. Not in the
+  Claude connector.
 - **The app has five places** (`src/components/nav.tsx`): Home, Spending, Bills, Wealth, You. No "More"
-  menu. Spending switches Budget / Transactions with tabs under the title. **Wealth's four screens (Net
+  menu. Spending switches Budget / Transactions / Events with tabs under the title. **Wealth's four screens (Net
   worth, Savings, Investing, Debt payoff) each stand on their own**, with their own title and no tabs, as
   the owner prefers: on a phone the Wealth button opens a sheet to pick one, and the side menu on a wide
   screen lists them separately. A new screen joins a place (as a tab, a screen in Wealth's sheet, or a
