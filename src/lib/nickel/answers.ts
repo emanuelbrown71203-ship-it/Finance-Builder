@@ -92,25 +92,63 @@ const CATEGORY_WORDS: Record<string, string[]> = {
 };
 
 /** Words in an event's name that are about time, or too general, to mean that event ("Lake weekend" isn't "last weekend"). */
-const EVENT_COMMON = ["trip", "weekend", "week", "weeks", "month", "year", "today", "yesterday", "tonight", "night", "last", "this", "next", "with", "from", "event", "events", "holiday", "holidays", "vacation", "party", "spent", "spend", "much", "cost", "total", "money", "stuff", "things"];
+const EVENT_COMMON = ["trip", "weekend", "week", "weeks", "month", "year", "today", "yesterday", "tonight", "night", "last", "this", "next", "with", "from", "event", "events", "holiday", "holidays", "vacation", "party", "spent", "spend", "much", "cost", "total", "money", "stuff", "things",
+  "january", "february", "march", "april", "june", "july", "august", "september", "october", "november", "december",
+  "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+];
+/** Question words: a name made only of these ("Total", "On") is matched only when it's the whole question. */
+const EVENT_ASKING = new Set(["on", "in", "at", "the", "a", "an", "my", "i", "did", "do", "how", "much", "what", "what's", "is", "was", "for", "of", "and", "to", "it", "spend", "spent", "total", "cost", "left"]);
+/** Words that make a question about something else (a goal, a bill, the budget, what's left), whatever name it shares with an event. */
+const EVENT_ELSE = /\b(saved?|saving|savings|goals?|funds?|left|afford|can i|bills?|due|budgets?|limit|owe|owed|balance|subscriptions?|interest|fees?)\b/;
+/** A stretch of time an event's total can't be cut down to. */
+const EVENT_WHEN = /\b(this|last) (month|week|year)\b|\b(today|yesterday)\b/;
 
-/** The events a question names: one by its whole name, else every one that shares a telling word ("Christmas" for each year's). */
-function eventsNamed(q: string, events: NonNullable<Snapshot["events"]>): NonNullable<Snapshot["events"]> {
-  const t = ` ${q} `;
-  const whole = events.filter((e) => plain(e.name) && t.includes(` ${plain(e.name)} `)).sort((a, b) => b.name.length - a.name.length)[0];
-  if (whole) return [whole];
-  // A word alone is a weaker sign, so a question about a bill, a budget or what's left stays what it was.
-  if (/\b(bills?|due|budgets?|limit|owe|owed|balance|left|afford|subscriptions?)\b/.test(q)) return [];
-  const general = new Set([...EVENT_COMMON, ...Object.values(CATEGORY_WORDS).flat()]);
-  return events.filter((e) => plain(e.name).split(" ").some((w) => w.length >= 4 && !/^\d+$/.test(w) && !general.has(w) && t.includes(` ${w} `)));
+type Events = NonNullable<Snapshot["events"]>;
+const eventGeneral = new Set([...EVENT_COMMON, ...Object.values(CATEGORY_WORDS).flat()]);
+const telling = (w: string) => w.length >= 4 && !/^\d+$/.test(w) && !eventGeneral.has(w);
+/** An event's name without its year: "Christmas 2026" is also plain "Christmas". Nothing when that leaves only everyday words ("Trip 2026"). */
+function yearless(name: string): string {
+  const words = plain(name).split(" ");
+  const kept = words.filter((w) => !/^\d+$/.test(w));
+  return kept.length < words.length && kept.some(telling) ? kept.join(" ") : "";
 }
 
-/** What an event or holiday cost ("how much did I spend on DreamCon?"), from the purchases tagged for it. */
-function eventAnswer(q: string, s: Snapshot): Answer | null {
-  if (!s.events || s.events.length === 0) return null;
-  const asked = /\b(spen[dt]|spending|costs?|total|how much|paid for|pay for|add(ed)? up|c[ao]me to|tally)\b/.test(q) || q.split(" ").length <= 2;
-  if (!asked) return null;
-  const found = eventsNamed(q, s.events);
+/** The events a question names outright, and the words that did it: the whole name, else the name without its year (each year's "Christmas"). */
+function eventsByName(q: string, events: Events): { found: Events; said: string } {
+  const t = ` ${q} `;
+  const sayable = (name: string) => name === q || name.split(" ").some((w) => /[\p{L}\p{N}]{2}/u.test(w) && !EVENT_ASKING.has(w));
+  const whole = events.filter((e) => plain(e.name) && sayable(plain(e.name)) && t.includes(` ${plain(e.name)} `)).sort((a, b) => b.name.length - a.name.length)[0];
+  if (whole) return { found: [whole], said: plain(whole.name) };
+  const found = events.filter((e) => yearless(e.name) && t.includes(` ${yearless(e.name)} `));
+  return { found, said: found.map((e) => yearless(e.name)).sort((a, b) => b.length - a.length)[0] ?? "" };
+}
+
+/**
+ * What an event or holiday cost ("how much did I spend on DreamCon?"), from the purchases tagged for it.
+ * Asked twice: `early` for a question plainly about spending on it, and once more after everything else has had
+ * its turn (a goal, a bill, a card or a hello that shares the name answers first) for the bare name or "what did X cost".
+ */
+function eventAnswer(q: string, s: Snapshot, early: boolean): Answer | null {
+  const events = s.events ?? [];
+  if (events.length === 0) return null;
+  const spending = /\b(spen[dt]|spending|cost me|paid for|pay for)\b/.test(q);
+  if (early && !spending) return null;
+  const asked = spending || /\b(costs?|total|how much|add(ed)? up|c[ao]me to|tally)\b/.test(q);
+  let { found, said } = eventsByName(q, events);
+  if (found.length > 0) {
+    // About something else by the same name (its savings goal, its bill)? Judged on the words around the name.
+    if (EVENT_ELSE.test(` ${q} `.replace(` ${said} `, "  "))) return null;
+    // Not asking what it cost: only when it's just the name, give or take a word or two.
+    if (!asked && q.split(" ").length > said.split(" ").length + 2) return null;
+  } else {
+    // A telling word alone ("dreamcon" for "DreamCon weekend") is a weaker sign: only for a question about what it
+    // cost, never "at <a store>", over a stretch of time or about investing, and never when a goal or a bill goes by that word.
+    if (!asked || EVENT_ELSE.test(q) || EVENT_WHEN.test(q) || INVESTING.test(q) || /\bat \w/.test(q)) return null;
+    if (mentioned(q, s.goals) || mentioned(q, s.bills.filter((b) => b.active))) return null;
+    const t = ` ${q} `;
+    found = events.filter((e) => plain(e.name).split(" ").some((w) => telling(w) && t.includes(` ${w} `)));
+    said = "";
+  }
   if (found.length === 0) return null;
   if (found.length > 1) {
     const list = found.slice(0, 4).map((e) => `${e.name}: ${money(e.total)} (${purchases(e.count).toLowerCase()})`);
@@ -371,8 +409,10 @@ export function answerQuestion(question: string, s: Snapshot, last?: LastVerdict
     }
   }
 
-  // What an event or holiday cost, by its name. Before stores and categories: "DreamCon" is the owner's own word for it.
-  const event = eventAnswer(q, s);
+  // What was spent on an event or holiday, by its name. Before stores and categories ("DreamCon" is the owner's own
+  // word for it), but never in place of holding his ground on a purchase.
+  const pleading = Boolean(last) && PUSHBACK.test(q);
+  const event = pleading ? null : eventAnswer(q, s, true);
   if (event) return event;
 
   if (/^(hi|hey|hello|yo|howdy|hiya|good (morning|afternoon|evening))\b/.test(q) && q.split(" ").length <= 4) {
@@ -587,6 +627,10 @@ export function answerQuestion(question: string, s: Snapshot, last?: LastVerdict
     if (verdict !== last.verdict) return { text: `The numbers have moved since I last looked. ${pick(OPENERS[verdict], seed)} ${reason}`, verdict: { ...last, verdict }, href: "/", link: "See the month" };
     return { text: `${pick(HOLDING[verdict], seed)} ${reason}`, verdict: { ...last, verdict }, href: "/", link: "See the month" };
   }
+
+  // An event by its bare name, or "what did DreamCon cost?": last, so a goal, a bill or a hello by the same name came first.
+  const named = eventAnswer(q, s, false);
+  if (named) return named;
 
   if (/\bbudget\b/.test(q)) {
     return { text: `${money(s.leftToSpend)} is free to spend this month, after every bill and your savings: about ${money(s.perDay)} a day for ${s.daysLeft} days.`, href: "/budget", link: "See budget" };

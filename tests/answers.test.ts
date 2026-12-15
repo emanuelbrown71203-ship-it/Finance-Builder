@@ -381,4 +381,88 @@ describe("what an event or holiday cost", () => {
   it("never gives advice about it", () => {
     for (const q of ["how much did I spend on DreamCon?", "how much did I spend on Christmas?"]) expect(askE(q).text).not.toMatch(/\b(should|recommend|invest|buy|sell)\b/i);
   });
+
+  // A household where events share their names with a goal, a bill, a store and a card.
+  const busy: Snapshot = {
+    ...snap,
+    bills: [...snap.bills, { name: "Disney+", nextDate: "2026-12-11", amount: -1_399, active: true, category: "entertainment" }],
+    goals: [
+      ...snap.goals,
+      { id: "g3", name: "Christmas", saved: 30_000, target: 80_000, status: "behind", perMonth: 25_000, targetDate: "2026-12-20", projectedDate: null },
+      { id: "g4", name: "DreamCon 2027", saved: 10_000, target: 120_000, status: "on_track", perMonth: 15_000, targetDate: "2027-07-01", projectedDate: null },
+    ],
+    accounts: [{ name: "Apple Card", kind: "card", balance: 50_000 }],
+  };
+  const named = (names: string[]) => names.map((name, i) => ({ id: `e_00000000000${i}`, name, total: 89_686, count: 2, first: "2026-07-24", last: "2026-07-27" }));
+
+  it("never takes a question meant for a goal, a bill, a card, a store or a hello", () => {
+    const cases: [string[], string][] = [
+      [["Christmas"], "how much have I saved for christmas?"],
+      [["Christmas"], "how's my christmas goal"],
+      [["Christmas"], "how much is in the christmas fund?"],
+      [["Christmas"], "how much is left for christmas?"],
+      [["Christmas"], "christmas"],
+      [["Christmas 2026"], "how much have I saved for christmas?"],
+      [["DreamCon"], "how much have I saved for dreamcon?"],
+      [["Disney trip"], "how much is disney plus?"],
+      [["Disney trip"], "how much does disney cost"],
+      [["Disney trip"], "disney"],
+      [["Disney trip"], "how much did I spend on disney this month?"],
+      [["Netflix night"], "how much is netflix?"],
+      [["Costco party"], "how much did I spend at costco this month?"],
+      [["Costco party"], "what did I spend at costco"],
+      [["Apple event"], "how much is on my apple card?"],
+      [["Apple event"], "apple card"],
+      [["Good Friday"], "good morning"],
+      [["Good Friday"], "good boy"],
+      [["Good Friday"], "good"],
+      [["Hello Kitty cafe"], "hello"],
+      [["Savings challenge"], "how much have I saved"],
+      [["Rent party"], "how much is my rent?"],
+      [["Budget blowout"], "how's my budget"],
+      // A month or a day in an event's name isn't that event.
+      [["December getaway"], "how much did I spend in december"],
+      [["Good Friday"], "how much did I spend on friday"],
+      // Investing and fees keep their own answers.
+      [["Bitcoin conference"], "how much did I spend on bitcoin"],
+      [["Late fees fiasco"], "how much have i paid in late fees"],
+      // Names made of question words only answer to themselves.
+      [["On"], "how much did I spend on groceries"],
+      [["Spend"], "how much did I spend"],
+      [["Total"], "what's the total"],
+      [["&"], "how much did I spend on food & drink"],
+    ];
+    for (const [names, q] of cases) {
+      expect(answerQuestion(q, { ...busy, events: named(names) }), `${q} (with “${names.join("”, “")}”)`).toEqual(answerQuestion(q, busy));
+    }
+  });
+
+  it("still answers for the event when it shares its name with a goal or a store", () => {
+    const one = { text: "You spent $896.86 on Christmas: 2 purchases, Jul 24 to 27.", href: "/events?open=e_000000000000", link: "See it" };
+    const both = { ...busy, events: named(["Christmas"]) };
+    for (const q of ["how much did I spend on christmas?", "what have I spent on Christmas so far", "how much did I spend at christmas"]) expect(answerQuestion(q, both), q).toEqual(one);
+    // The whole name wins over "at <store>", and a name is found without its year.
+    expect(askE("how much did I spend at DreamCon?").href).toBe("/events?open=e_111111111111");
+    expect(askE("how much did I spend at christmas?").link).toBe("See events");
+    expect(askE("christmas").link).toBe("See events");
+    expect((answerQuestion("dreamcon", { ...snap, events: named(["DreamCon 2026"]) }) as Answer).href).toBe("/events?open=e_000000000000");
+    // Just the name, with a word or two around it.
+    expect(askE("the lake weekend").href).toBe("/events?open=e_444444444444");
+    // A telling word is enough when the question is about what it cost.
+    expect((answerQuestion("how much did I spend on dreamcon?", { ...snap, events: named(["DreamCon weekend"]) }) as Answer).href).toBe("/events?open=e_000000000000");
+    // Short names and everyday names are still the owner's own words for it.
+    expect((answerQuestion("how much did I spend in LA?", { ...snap, events: named(["LA"]) }) as Answer).href).toBe("/events?open=e_000000000000");
+    expect((answerQuestion("how much did I spend on the trip?", { ...snap, events: named(["Trip"]) }) as Answer).href).toBe("/events?open=e_000000000000");
+    expect((answerQuestion("total", { ...snap, events: named(["Total"]) }) as Answer).href).toBe("/events?open=e_000000000000");
+    // An event whose own name has one of the other subjects' words in it.
+    expect((answerQuestion("how much did I spend on the savings challenge?", { ...snap, events: named(["Savings challenge"]) }) as Answer).href).toBe("/events?open=e_000000000000");
+  });
+
+  it("doesn't let an event's name talk him out of a purchase answer", () => {
+    const last = { amount: 500_000, item: "tv", verdict: "no" as const };
+    const plea = "but please, it only costs a little and it's for dreamcon";
+    expect((answerQuestion(plea, withEvents, last) as Answer).verdict).toMatchObject({ verdict: "no", amount: 500_000 });
+    // Whatever he said to a plea before events existed, he says now.
+    for (const q of [plea, "come on, I already spent so much on dreamcon", "please, dreamcon"]) expect(answerQuestion(q, withEvents, last), q).toEqual(answerQuestion(q, snap, last));
+  });
 });
