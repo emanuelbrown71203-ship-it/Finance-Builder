@@ -1,4 +1,5 @@
 import { addDays, addMonths, diffDays, formatShort, monthEnd, monthOf, type ISODate } from "../dates";
+import { eventWhen, purchases } from "../events";
 import { noSpendWeekOf } from "../finance/nospend";
 
 /*
@@ -43,6 +44,8 @@ export type Snapshot = {
   month?: { billsPaid: number; everyday: number; billsDue: number; saving: number };
   /** This month's savings to-dos (one per goal per paycheck): planned, put aside, and what's still to do. */
   saving?: { planned: number; saved: number; toDo: number; todos: { goalName: string; date: ISODate; remaining: number; status: string }[] };
+  /** Events and holidays purchases are tagged with ("DreamCon"), and what each has cost: the latest first. */
+  events?: { id: string; name: string; total: number; count: number; first: ISODate | null; last: ISODate | null }[];
   /** The next paycheck still to come: what it's planned at, and the hours behind it when it's worked out from hours. */
   nextPaycheck?: { date: ISODate; amount: number; source: "hours" | "set" | "usual"; hours: { hours: number; usual: boolean }[] | null } | null;
 };
@@ -87,6 +90,38 @@ const CATEGORY_WORDS: Record<string, string[]> = {
   fees: ["fees", "interest"],
   other: ["everything else", "other"],
 };
+
+/** Words in an event's name that are about time, or too general, to mean that event ("Lake weekend" isn't "last weekend"). */
+const EVENT_COMMON = ["trip", "weekend", "week", "weeks", "month", "year", "today", "yesterday", "tonight", "night", "last", "this", "next", "with", "from", "event", "events", "holiday", "holidays", "vacation", "party", "spent", "spend", "much", "cost", "total", "money", "stuff", "things"];
+
+/** The events a question names: one by its whole name, else every one that shares a telling word ("Christmas" for each year's). */
+function eventsNamed(q: string, events: NonNullable<Snapshot["events"]>): NonNullable<Snapshot["events"]> {
+  const t = ` ${q} `;
+  const whole = events.filter((e) => plain(e.name) && t.includes(` ${plain(e.name)} `)).sort((a, b) => b.name.length - a.name.length)[0];
+  if (whole) return [whole];
+  // A word alone is a weaker sign, so a question about a bill, a budget or what's left stays what it was.
+  if (/\b(bills?|due|budgets?|limit|owe|owed|balance|left|afford|subscriptions?)\b/.test(q)) return [];
+  const general = new Set([...EVENT_COMMON, ...Object.values(CATEGORY_WORDS).flat()]);
+  return events.filter((e) => plain(e.name).split(" ").some((w) => w.length >= 4 && !/^\d+$/.test(w) && !general.has(w) && t.includes(` ${w} `)));
+}
+
+/** What an event or holiday cost ("how much did I spend on DreamCon?"), from the purchases tagged for it. */
+function eventAnswer(q: string, s: Snapshot): Answer | null {
+  if (!s.events || s.events.length === 0) return null;
+  const asked = /\b(spen[dt]|spending|costs?|total|how much|paid for|pay for|add(ed)? up|c[ao]me to|tally)\b/.test(q) || q.split(" ").length <= 2;
+  if (!asked) return null;
+  const found = eventsNamed(q, s.events);
+  if (found.length === 0) return null;
+  if (found.length > 1) {
+    const list = found.slice(0, 4).map((e) => `${e.name}: ${money(e.total)} (${purchases(e.count).toLowerCase()})`);
+    return { text: `${list.join(". ")}${found.length > 4 ? ", and more" : ""}.`, href: "/events", link: "See events" };
+  }
+  const [e] = found;
+  const href = `/events?open=${e.id}`;
+  if (e.count === 0) return { text: `Nothing is tagged for ${e.name} yet. Tag a purchase and I’ll keep the tally.`, href, link: "See it" };
+  if (e.total < 0) return { text: `Only money back is tagged for ${e.name}: ${money(e.total)}.`, href, link: "See it" };
+  return { text: `You spent ${money(e.total)} on ${e.name}: ${purchases(e.count).toLowerCase()}, ${eventWhen(e.first, e.last, s.today)}.`, href, link: "See it" };
+}
 
 /** The known name (a bill, a goal) that the question mentions, if any: whole name first, then a telling word. */
 function mentioned<T extends { name: string }>(q: string, items: T[]): T | null {
@@ -335,6 +370,10 @@ export function answerQuestion(question: string, s: Snapshot, last?: LastVerdict
       return { text: `${changed}${pick(OPENERS[verdict], seed)} ${reason}`, verdict: { amount, item, verdict, ...(plan ? { plan } : {}) }, href: "/", link: "See the month" };
     }
   }
+
+  // What an event or holiday cost, by its name. Before stores and categories: "DreamCon" is the owner's own word for it.
+  const event = eventAnswer(q, s);
+  if (event) return event;
 
   if (/^(hi|hey|hello|yo|howdy|hiya|good (morning|afternoon|evening))\b/.test(q) && q.split(" ").length <= 4) {
     return { text: `Hi${s.firstName ? ` ${s.firstName}` : ""}! *wag wag* Ask me what’s left to spend, what’s coming up, or tell me to add a bill.` };

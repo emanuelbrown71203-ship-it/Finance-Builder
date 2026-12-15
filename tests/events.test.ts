@@ -7,6 +7,7 @@ import { DEMO_USER_ID } from "@/lib/config";
 import type { Ctx } from "@/server/auth";
 import { createEvent, loadEvent, loadEvents, MAX_EVENTS, removeEvent, renameEvent, restoreEvent, restoreTags, tagTransactions } from "@/server/events";
 import { updateTransaction } from "@/server/mutations";
+import { askNickel } from "@/server/nickel";
 import { getBudget, getOverview, getTransactions } from "@/server/queries";
 
 /** Event tags ("DreamCon", "Christmas") on the sample household: only a label, with a total. */
@@ -233,6 +234,35 @@ describe("events", () => {
     await updateTransaction(other, "events-other-tx", { eventId: made.id });
     await db.delete(eventsTable).where(eq(eventsTable.id, made.id));
     expect((await tx("events-other-tx")).eventId).toBeNull();
+  });
+});
+
+describe("the sample household's events", () => {
+  it("has two made-up trips, each adding up its tagged purchases across categories", async () => {
+    const list = (await loadEvents(ctx)).filter((e) => e.name.endsWith(" trip"));
+    expect(list.map((e) => e.name)).toEqual(["Lake Tahoe trip", "San Francisco trip"]);
+    for (const e of list) {
+      const rows = await db.select().from(transactions).where(and(eq(transactions.userId, DEMO_USER_ID), eq(transactions.eventId, e.id)));
+      expect(rows.length).toBeGreaterThanOrEqual(2);
+      expect(e.count).toBe(rows.length);
+      expect(e.total).toBe(rows.reduce((sum, r) => sum - r.amount, 0));
+      const detail = await loadEvent(ctx, e.id);
+      expect(detail.byCategory[0].category).toBe("travel");
+      expect(detail.byCategory.reduce((sum, c) => sum + c.total, 0)).toBe(e.total);
+    }
+    // The flight and the stay are in it.
+    const sf = await loadEvent(ctx, list[1].id);
+    expect(sf.transactions.filter((t) => t.category === "travel").map((t) => t.bankName).sort()).toEqual(["Alaska Airlines", "Hotel Zephyr"]);
+  });
+
+  it("Nickel says what one cost", async () => {
+    const tahoe = (await loadEvents(ctx)).find((e) => e.name === "Lake Tahoe trip")!;
+    const answer = await askNickel(ctx, "How much did I spend on the Lake Tahoe trip?");
+    expect(answer).toMatchObject({ href: `/events?open=${tahoe.id}`, link: "See it" });
+    expect(answer!.text).toMatch(/^You spent \$[\d,.]+ on Lake Tahoe trip: \d+ purchases, Aug \d+ to \d+\.$/);
+    expect(answer!.text).toContain(`$${(tahoe.total / 100).toLocaleString("en-US", { minimumFractionDigits: tahoe.total % 100 === 0 ? 0 : 2, maximumFractionDigits: 2 })}`);
+    // A store still answers as a store.
+    expect((await askNickel(ctx, "how much did I spend at Trader Joe's?"))!.href).not.toContain("/events");
   });
 });
 

@@ -1,5 +1,5 @@
 import { and, eq, inArray, like } from "drizzle-orm";
-import { accounts, balanceSnapshots, transactions } from "@/db/schema";
+import { accounts, balanceSnapshots, events, transactions } from "@/db/schema";
 import { formatShort, type ISODate } from "@/lib/dates";
 import { StatementError, parseStatement, rowKeys, sampleStatement, type ParsedStatement } from "@/lib/finance/card-import";
 import { merchantKey } from "@/lib/finance/recurring";
@@ -77,7 +77,7 @@ async function alreadyHere(ctx: Ctx, accountId: string, keys: string[]): Promise
 /** Taps waiting for their statement (see card-taps.ts). */
 async function pendingTaps(ctx: Ctx, accountId: string) {
   return ctx.db
-    .select({ id: transactions.id, date: transactions.date, name: transactions.name, amount: transactions.amount, category: transactions.category, categoryLocked: transactions.categoryLocked, note: transactions.note, customName: transactions.customName, createdAt: transactions.createdAt })
+    .select({ id: transactions.id, date: transactions.date, name: transactions.name, amount: transactions.amount, category: transactions.category, categoryLocked: transactions.categoryLocked, note: transactions.note, customName: transactions.customName, eventId: transactions.eventId, createdAt: transactions.createdAt })
     .from(transactions)
     .where(and(eq(transactions.userId, ctx.userId), eq(transactions.accountId, accountId), eq(transactions.pending, true), like(transactions.plaidTransactionId, `tap:${accountId}:%`)));
 }
@@ -165,7 +165,7 @@ export async function importAppleCard(ctx: Ctx, text: string, owed: number): Pro
 
   const { from, to } = span(parsed);
   const earned = added + confirmed.length > 0 && (await win(ctx, "import", `${card.id}:${to}`, `Apple Card to ${formatShort(to)}`));
-  const removed = stale.map((t) => ({ id: t.id, date: t.date, name: t.name, amount: t.amount, category: t.category, categoryLocked: t.categoryLocked, note: t.note, customName: t.customName, createdAt: t.createdAt.toISOString() }));
+  const removed = stale.map((t) => ({ id: t.id, date: t.date, name: t.name, amount: t.amount, category: t.category, categoryLocked: t.categoryLocked, note: t.note, customName: t.customName, eventId: t.eventId, createdAt: t.createdAt.toISOString() }));
   return { added, confirmed, removed, skipped: parsed.rows.length - added - confirmed.length, from, to, batch: batch.toISOString(), previousOwed, owed, earned, accountId: card.id };
 }
 
@@ -188,9 +188,12 @@ export async function undoAppleCardImport(ctx: Ctx, input: AppleCardUndo): Promi
   }
   const removed = input.removed ?? [];
   if (removed.length) {
+    // A dropped tap's event tag comes back only if that event is still this person's own.
+    const tagged = [...new Set(removed.map((t) => t.eventId).filter((id): id is string => typeof id === "string"))];
+    const own = new Set(tagged.length === 0 ? [] : (await ctx.db.select({ id: events.id }).from(events).where(and(eq(events.userId, ctx.userId), inArray(events.id, tagged)))).map((e) => e.id));
     await ctx.db
       .insert(transactions)
-      .values(removed.map((t) => ({ id: t.id, userId: ctx.userId, accountId: card.id, plaidTransactionId: `tap:${card.id}:${t.id}`, date: t.date, name: t.name, rawName: t.name, amount: t.amount, category: t.category, categoryLocked: t.categoryLocked, note: t.note, customName: t.customName, pending: true, createdAt: new Date(t.createdAt) })))
+      .values(removed.map((t) => ({ id: t.id, userId: ctx.userId, accountId: card.id, plaidTransactionId: `tap:${card.id}:${t.id}`, date: t.date, name: t.name, rawName: t.name, amount: t.amount, category: t.category, categoryLocked: t.categoryLocked, note: t.note, customName: t.customName, eventId: t.eventId && own.has(t.eventId) ? t.eventId : null, pending: true, createdAt: new Date(t.createdAt) })))
       .onConflictDoNothing();
   }
   if (input.earned) await takeBack(ctx, "import", `${card.id}:${input.to}`);

@@ -30,6 +30,8 @@ const Body = z.object({
         categoryLocked: z.boolean(),
         note: z.string().max(500).nullable(),
         customName: z.string().max(120).nullable(),
+        /** The event the tap was tagged with. Checked against the person's own events before it's put back. */
+        eventId: z.string().max(40).nullable().optional(),
         createdAt: z.string().datetime(),
       }),
     )

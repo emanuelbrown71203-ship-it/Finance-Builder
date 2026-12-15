@@ -12,6 +12,7 @@ import { contextForTapKey, createTapKey, recordTap, revokeTapKey, tapStatus } fr
 import { signOutEverywhere } from "@/server/auth";
 import { checkIn, win } from "@/server/game";
 import { createCategory, loadUserCategories, removeCategory, restoreCategory, updateCategory } from "@/server/categories";
+import { createEvent, removeEvent } from "@/server/events";
 import { withCategories } from "@/server/category-scope";
 import { category } from "@/lib/categories";
 import { POST as tapRoute } from "@/app/api/tap/[key]/route";
@@ -1285,6 +1286,11 @@ describe("Apple Card taps, sent by an iPhone Shortcuts automation", () => {
     await recordTap(real("2026-11-05"), { amount: "20.00", merchant: "Sushi Spot" });
     const blue = (await cardRows()).find((t) => t.name === "Blue Bottle Coffee")!;
     await db.update(transactionsTable).set({ category: "entertainment", categoryLocked: true }).where(eqOp(transactionsTable.id, blue.id));
+    // Both are tagged for an event: one tap the statement will confirm, one it will drop.
+    const night = await createEvent(real(), "Date night");
+    const sushi = (await cardRows()).find((t) => t.name === "Sushi Spot")!;
+    await updateTransaction(real(), blue.id, { eventId: night.id });
+    await updateTransaction(real(), sushi.id, { eventId: night.id });
 
     const statement = [
       "Transaction Date,Clearing Date,Description,Merchant,Category,Type,Amount (USD),Purchased By",
@@ -1300,8 +1306,10 @@ describe("Apple Card taps, sent by an iPhone Shortcuts automation", () => {
     const done = await importAppleCard(real("2026-11-22"), statement, 6_975);
     expect(done).toMatchObject({ added: 2, skipped: 0, earned: true });
     expect(done.confirmed).toHaveLength(2);
-    expect(done.removed.map((t) => [t.name, t.amount])).toEqual([["Sushi Spot", -2_000]]);
+    expect(done.removed.map((t) => [t.name, t.amount, t.eventId])).toEqual([["Sushi Spot", -2_000, night.id]]);
     const after = await cardRows();
+    // A confirmed tap keeps its tag: it's the same purchase, now settled.
+    expect(after.find((t) => t.name === "Blue Bottle Coffee")!.eventId).toBe(night.id);
     expect(after.map((t) => [t.name, t.amount, t.category, t.pending]).sort()).toEqual(
       [
         ["Blue Bottle Coffee", -650, "entertainment", false],
@@ -1322,6 +1330,17 @@ describe("Apple Card taps, sent by an iPhone Shortcuts automation", () => {
       ].sort(),
     );
     expect((await getAccounts(real())).appleCard).toMatchObject({ owed: 3_575, pendingTaps: 3 });
+    // The dropped tap comes back with its tag, and the confirmed one never lost it.
+    expect(back.find((t) => t.name === "Sushi Spot")!.eventId).toBe(night.id);
+    expect(back.find((t) => t.name === "Blue Bottle Coffee")!.eventId).toBe(night.id);
+    // A tag whose event is gone since, or was never this person's, comes back as no tag (never an error).
+    await db.delete(transactionsTable).where(eqOp(transactionsTable.id, sushi.id));
+    await removeEvent(real(), night.id);
+    await undoAppleCardImport(real("2026-11-22"), { ...done, confirmed: [], earned: false });
+    expect((await cardRows()).find((t) => t.name === "Sushi Spot")).toMatchObject({ amount: -2_000, eventId: null });
+    await db.delete(transactionsTable).where(eqOp(transactionsTable.id, sushi.id));
+    await undoAppleCardImport(real("2026-11-22"), { ...done, confirmed: [], earned: false, removed: [{ ...done.removed[0], eventId: "not an event" }] });
+    expect((await cardRows()).find((t) => t.name === "Sushi Spot")).toMatchObject({ eventId: null });
     await db.delete(categoryRulesTable).where(eqOp(categoryRulesTable.id, "rule-tap-test"));
   });
 

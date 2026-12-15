@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { DEMO_USER_ID } from "@/lib/config";
 import { addDays, addMonths, dayOfMonth, daysInMonth, diffDays, monthEnd, monthOf, monthStart, weekday, type ISODate } from "@/lib/dates";
 import type { DB } from "./index";
-import { accounts, balanceSnapshots, budgets, goalDeposits, goals, holdings, items, payRates, paySetup, playerWins, transactions, users, workHours } from "./schema";
+import { accounts, balanceSnapshots, budgets, events, goalDeposits, goals, holdings, items, payRates, paySetup, playerWins, transactions, users, workHours } from "./schema";
 
 /**
  * Sample household for demo mode: about 13 months of believable history
@@ -267,6 +267,19 @@ export async function seedDemo(db: DB, today: ISODate, now: Date = new Date()): 
     })),
   );
 
+  // Two made-up trips tagged as events, so the Events screen has something to show: each one's flight and
+  // stay, and what was spent eating out and getting around on those days. Only labels: no number moves.
+  const trips = [
+    { id: "e_de0000000001", name: "San Francisco trip", mi: -9, big: ["Alaska Airlines", "Hotel Zephyr"], from: 24, to: 26 },
+    { id: "e_de0000000002", name: "Lake Tahoe trip", mi: -3, big: ["Delta Air Lines", "Airbnb"], from: 28, to: 30 },
+  ];
+  for (const t of txs) {
+    if (t.accountId !== A.card.id) continue;
+    const day = dayOfMonth(t.date);
+    const trip = trips.find((p) => p.mi === monthIndex(t.date) && (p.big.includes(t.name) || (day >= p.from && day <= p.to && (t.category === "dining" || t.category === "transport"))));
+    if (trip) t.eventId = trip.id;
+  }
+  await db.insert(events).values(trips.map((t) => ({ id: t.id, userId: DEMO_USER_ID, name: t.name })));
   for (let i = 0; i < txs.length; i += 400) await db.insert(transactions).values(txs.slice(i, i + 400));
   for (let i = 0; i < snapshots.length; i += 800) await db.insert(balanceSnapshots).values(snapshots.slice(i, i + 800));
 

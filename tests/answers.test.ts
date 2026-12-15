@@ -333,3 +333,52 @@ describe("the next paycheck, worked out from hours", () => {
     expect(ask("when is payday?").text).toBe("Next payday looks like Nov 27, in 6 days.");
   });
 });
+
+describe("what an event or holiday cost", () => {
+  const events = [
+    { id: "e_111111111111", name: "DreamCon", total: 89_686, count: 2, first: "2026-07-24", last: "2026-07-27" },
+    { id: "e_222222222222", name: "Christmas 2026", total: 41_250, count: 9, first: "2026-11-02", last: "2026-11-20" },
+    { id: "e_333333333333", name: "Christmas 2025", total: 60_000, count: 12, first: "2025-11-28", last: "2025-12-24" },
+    { id: "e_444444444444", name: "Lake weekend", total: 73_440, count: 2, first: "2026-08-13", last: "2026-08-28" },
+    { id: "e_555555555555", name: "Mom’s birthday", total: 0, count: 0, first: null, last: null },
+    { id: "e_666666666666", name: "Returns", total: -2_500, count: 1, first: "2026-10-03", last: "2026-10-03" },
+  ];
+  const withEvents: Snapshot = { ...snap, events };
+  const askE = (q: string) => answerQuestion(q, withEvents) as Answer;
+
+  it("answers by the event's name, however it's asked", () => {
+    for (const q of ["How much did I spend on DreamCon?", "what did dreamcon cost", "DreamCon total", "how much was DreamCon", "dreamcon"]) {
+      expect(askE(q), q).toEqual({ text: "You spent $896.86 on DreamCon: 2 purchases, Jul 24 to 27.", href: "/events?open=e_111111111111", link: "See it" });
+    }
+    expect(askE("how much did I spend on the lake weekend?").text).toBe("You spent $734.40 on Lake weekend: 2 purchases, Aug 13 to 28.");
+  });
+
+  it("lists each one when a word fits more than one event", () => {
+    expect(askE("how much did I spend on Christmas?")).toEqual({ text: "Christmas 2026: $412.50 (9 purchases). Christmas 2025: $600 (12 purchases).", href: "/events", link: "See events" });
+    expect(askE("how much did christmas 2025 cost").text).toBe("You spent $600 on Christmas 2025: 12 purchases, Nov 28 to Dec 24, 2025.");
+  });
+
+  it("says so when nothing is tagged yet, or only money back is", () => {
+    expect(askE("how much did I spend on mom's birthday?").text).toBe("Nothing is tagged for Mom’s birthday yet. Tag a purchase and I’ll keep the tally.");
+    expect(askE("what did returns cost").text).toBe("Only money back is tagged for Returns: $25.");
+  });
+
+  it("leaves every other question alone", () => {
+    // Time words in an event's name don't catch questions about time.
+    expect(askE("how much did I spend last weekend?")).not.toMatchObject({ href: "/events?open=e_444444444444" });
+    expect(askE("what did I spend this week")).not.toMatchObject({ link: "See it" });
+    // A category or a store still answers as before, with events or without.
+    expect(askE("how much did I spend on restaurants?")).toEqual(ask("how much did I spend on restaurants?"));
+    expect(answerQuestion("how much did I spend at Target?", withEvents)).toEqual({ merchant: "target" });
+    expect(askE("how much is my rent?")).toEqual(ask("how much is my rent?"));
+    expect(askE("what's left to spend?")).toEqual(ask("what's left to spend?"));
+    // A purchase is still judged, even when it names an event.
+    expect(askE("can I afford $300 of DreamCon merch?").verdict).toBeTruthy();
+    // No events at all: as before.
+    expect(answerQuestion("how much did I spend on DreamCon?", snap)).toEqual({ merchant: "dreamcon" });
+  });
+
+  it("never gives advice about it", () => {
+    for (const q of ["how much did I spend on DreamCon?", "how much did I spend on Christmas?"]) expect(askE(q).text).not.toMatch(/\b(should|recommend|invest|buy|sell)\b/i);
+  });
+});

@@ -465,7 +465,7 @@ export type AppleCardPreview = {
 };
 
 /** A tap a statement dropped, kept in the Undo so it can be put back exactly. */
-export type DroppedTap = { id: string; date: ISODate; name: string; amount: number; category: string; categoryLocked: boolean; note: string | null; customName: string | null; createdAt: string };
+export type DroppedTap = { id: string; date: ISODate; name: string; amount: number; category: string; categoryLocked: boolean; note: string | null; customName: string | null; eventId?: string | null; createdAt: string };
 
 export type AppleCardImport = {
   added: number;

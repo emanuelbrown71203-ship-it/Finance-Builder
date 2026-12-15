@@ -4,6 +4,7 @@ import { getDb, type DB } from "@/db";
 import { accounts, balanceSnapshots, holdings, items, transactions, users } from "@/db/schema";
 import type { Ctx } from "@/server/auth";
 import { decryptSecret, encryptSecret } from "@/server/crypto";
+import { createEvent } from "@/server/events";
 import { updateTransaction } from "@/server/mutations";
 import { addAccountsLinkToken, clearNewAccounts, handleWebhook, refreshItem, syncAllForUser, syncItem, type PlaidLike } from "@/server/plaid";
 import { getNetWorth, getOverview } from "@/server/queries";
@@ -160,7 +161,8 @@ describe("bank sync", () => {
 
   it("a later sync applies posted, modified and removed transactions without losing the owner's edits", async () => {
     const pending = (await db.select().from(transactions).where(eq(transactions.plaidTransactionId, "t-coffee-pending")))[0];
-    await updateTransaction(ctx, pending.id, { category: "entertainment", note: "Client meeting", name: "Coffee with Dana" });
+    const work = await createEvent(ctx, "Work trip");
+    await updateTransaction(ctx, pending.id, { category: "entertainment", note: "Client meeting", name: "Coffee with Dana", eventId: work.id });
 
     const { client, calls } = fakePlaid({
       cardBalance: 325.0,
@@ -183,8 +185,8 @@ describe("bank sync", () => {
     expect(txs).toHaveLength(6);
     expect(byId["t-rent"]).toBeUndefined();
     expect(byId["t-coffee-pending"]).toBeUndefined();
-    // Same row as the pending charge: the owner's category and note survive.
-    expect(byId["t-coffee-posted"]).toMatchObject({ id: pending.id, amount: -725, pending: false, category: "entertainment", note: "Client meeting", customName: "Coffee with Dana" });
+    // Same row as the pending charge: the owner's category, note and event tag survive.
+    expect(byId["t-coffee-posted"]).toMatchObject({ id: pending.id, amount: -725, pending: false, category: "entertainment", note: "Client meeting", customName: "Coffee with Dana", eventId: work.id });
     expect(byId["t-groc"]).toMatchObject({ amount: -8000 });
     const card = (await db.select().from(accounts).where(eq(accounts.plaidAccountId, "p-card")))[0];
     expect(card.balance).toBe(-32500);
