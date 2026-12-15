@@ -31,10 +31,15 @@ export async function updateTransaction(
   const [tx] = await ctx.db.select().from(transactions).where(and(eq(transactions.id, id), eq(transactions.userId, ctx.userId))).limit(1);
   if (!tx) throw new HttpError(404, "Transaction not found.");
   // An event tag ("DreamCon") is only a label, and only ever one of the person's own events.
-  if (patch.eventId != null && !(await ownEvent(ctx, patch.eventId))) throw new HttpError(400, "That event wasn’t found.");
+  let eventId = patch.eventId;
+  if (eventId != null && !(await ownEvent(ctx, eventId))) {
+    // An Undo back to an event that has been removed since: no tag, and the rest of the Undo still happens.
+    if (!patch.undo && !patch.restore) throw new HttpError(400, "That event wasn’t found.");
+    eventId = null;
+  }
 
   const set: Partial<typeof transactions.$inferInsert> = {};
-  if (patch.eventId !== undefined) set.eventId = patch.eventId;
+  if (eventId !== undefined) set.eventId = eventId;
   if (patch.category !== undefined) Object.assign(set, { category: patch.category, categoryLocked: true });
   if (patch.note !== undefined) set.note = patch.note?.trim() || null;
   // A name for just this transaction. Empty puts back the usual name.
@@ -51,7 +56,7 @@ export async function updateTransaction(
     if (patch.name !== undefined) await takeBack(ctx, "rename", `tx:${tx.id}`);
     if (patch.note !== undefined) await takeBack(ctx, "note", `tx:${tx.id}`);
     // Back to no tag takes the win back; back to an earlier tag keeps the win that one earned.
-    if (patch.eventId === null) await takeBack(ctx, "tag", `tx:${tx.id}`);
+    if (eventId === null) await takeBack(ctx, "tag", `tx:${tx.id}`);
   } else {
     const shown = set.customName ?? tx.customName ?? cleanName(tx.name);
     if (set.category !== undefined && set.category !== tx.category) await win(ctx, "sort", `tx:${tx.id}`, shown);

@@ -1,4 +1,5 @@
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { z } from "zod";
 import { accounts, events, transactions } from "@/db/schema";
 import { cleanName } from "@/lib/finance/names";
 import { WINS } from "@/lib/game/progress";
@@ -37,11 +38,19 @@ export async function ownEvent(ctx: Scope, id: string): Promise<{ id: string; na
 
 const named = (ctx: Scope) => ctx.db.select({ id: events.id, name: events.name }).from(events).where(eq(events.userId, ctx.userId));
 
+const newId = () => `e_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+const taken = (name: string) => new HttpError(400, `There’s already an event called ${name}.`);
+/** The database refusing a second event of the same name (two arriving at once get past the check below). */
+function duplicate(error: unknown): boolean {
+  const e = error as { code?: string; cause?: { code?: string } } | null;
+  return (e?.code ?? e?.cause?.code) === "23505";
+}
+
 /** A tidy name that no other event of theirs has (ignoring capitals), or a plain refusal. */
 function checkedName(input: string, existing: { id: string; name: string }[], id?: string): string {
   const name = input.replace(/\s+/g, " ").trim();
   if (!name || name.length > 40) throw new HttpError(400, "Give it a name of up to 40 letters.");
-  if (existing.some((e) => e.id !== id && e.name.toLowerCase() === name.toLowerCase())) throw new HttpError(400, `There’s already an event called ${name}.`);
+  if (existing.some((e) => e.id !== id && e.name.toLowerCase() === name.toLowerCase())) throw taken(name);
   return name;
 }
 
@@ -114,8 +123,12 @@ export async function loadEvent(ctx: Ctx, id: string): Promise<EventDetail> {
 export async function createEvent(ctx: Scope, input: string): Promise<{ id: string; name: string }> {
   const existing = await named(ctx);
   if (existing.length >= MAX_EVENTS) throw new HttpError(400, `That’s the most events Passbook keeps (${MAX_EVENTS}). Remove one first.`);
-  const made = { id: `e_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`, name: checkedName(input, existing) };
-  await ctx.db.insert(events).values({ ...made, userId: ctx.userId });
+  const made = { id: newId(), name: checkedName(input, existing) };
+  try {
+    await ctx.db.insert(events).values({ ...made, userId: ctx.userId });
+  } catch (error) {
+    throw duplicate(error) ? taken(made.name) : error;
+  }
   return made;
 }
 
@@ -124,12 +137,18 @@ export async function renameEvent(ctx: Scope, id: string, input: string): Promis
   const was = existing.find((e) => e.id === id);
   if (!was) throw new HttpError(404, NOT_FOUND);
   const name = checkedName(input, existing, id);
-  await ctx.db.update(events).set({ name }).where(and(eq(events.id, id), eq(events.userId, ctx.userId)));
+  try {
+    await ctx.db.update(events).set({ name }).where(and(eq(events.id, id), eq(events.userId, ctx.userId)));
+  } catch (error) {
+    throw duplicate(error) ? taken(name) : error;
+  }
   return { previous: was.name };
 }
 
-/** What removing an event changed, so Undo can put it and its tags back. */
-export type EventUndo = { id: string; name: string; createdAt: string; transactionIds: string[] };
+const EventId = z.string().regex(/^e_[0-9a-f]{12}$/);
+/** What removing an event changed, so Undo can put it and its tags back (`id` is the one that was removed). */
+export const eventUndoSchema = z.object({ id: EventId, name: z.string().min(1).max(80), createdAt: z.string().max(40), transactionIds: z.array(z.string().max(100)).max(5_000) });
+export type EventUndo = z.infer<typeof eventUndoSchema>;
 
 /** Removes an event. Its purchases stay exactly as they are, only without the tag. */
 export async function removeEvent(ctx: Scope, id: string): Promise<EventUndo> {
@@ -143,30 +162,40 @@ export async function removeEvent(ctx: Scope, id: string): Promise<EventUndo> {
   });
 }
 
-/** Undo of removing an event: it comes back, and so do its tags on purchases that have none since. */
-export async function restoreEvent(ctx: Scope, undo: EventUndo): Promise<void> {
-  if (!isEventId(undo.id)) throw new HttpError(400, "That isn’t one of your events.");
+/**
+ * Undo of removing an event: it comes back, and so do its tags on purchases that have none since.
+ * It comes back under a new id made here, never the one sent in: an id from the request says nothing about whose
+ * it is, so someone else's id and one nobody has are answered alike, and nobody can sit on an id to block an Undo.
+ */
+export async function restoreEvent(ctx: Scope, undo: EventUndo): Promise<{ id: string; name: string }> {
   const existing = await named(ctx);
-  if (!existing.some((e) => e.id === undo.id)) {
+  const sameName = (list: { id: string; name: string }[]) => list.find((e) => e.name.toLowerCase() === undo.name.replace(/\s+/g, " ").trim().toLowerCase());
+  // Already back (Undo pressed twice), or the person has made one by that name since: that's the event.
+  let event = sameName(existing) ?? null;
+  if (!event) {
     if (existing.length >= MAX_EVENTS) throw new HttpError(400, `That’s the most events Passbook keeps (${MAX_EVENTS}). Remove one first.`);
-    const name = checkedName(undo.name, existing);
     const made = new Date(undo.createdAt);
-    await ctx.db
-      .insert(events)
-      .values({ id: undo.id, userId: ctx.userId, name, ...(Number.isNaN(made.getTime()) || made.getTime() > Date.now() ? {} : { createdAt: made }) })
-      .onConflictDoNothing();
+    event = { id: newId(), name: checkedName(undo.name, existing) };
+    try {
+      await ctx.db.insert(events).values({ ...event, userId: ctx.userId, ...(Number.isNaN(made.getTime()) || made.getTime() > Date.now() ? {} : { createdAt: made }) });
+    } catch (error) {
+      // The same Undo arriving twice at once: the other one made it.
+      const other = duplicate(error) ? sameName(await named(ctx)) : undefined;
+      if (!other) throw error;
+      event = other;
+    }
   }
-  // The id may be someone else's event (the insert did nothing): then nothing here is this person's to tag.
-  if (!(await ownEvent(ctx, undo.id))) throw new HttpError(400, "That isn’t one of your events.");
   const ids = undo.transactionIds.slice(0, 5000);
   for (let i = 0; i < ids.length; i += 500) {
     // Only rows that are still this person's, and still without a tag.
-    await ctx.db.update(transactions).set({ eventId: undo.id }).where(and(eq(transactions.userId, ctx.userId), isNull(transactions.eventId), inArray(transactions.id, ids.slice(i, i + 500))));
+    await ctx.db.update(transactions).set({ eventId: event.id }).where(and(eq(transactions.userId, ctx.userId), isNull(transactions.eventId), inArray(transactions.id, ids.slice(i, i + 500))));
   }
+  return event;
 }
 
 /** What tagging many purchases changed: the event they went to, and what each had before. */
-export type TagUndo = { eventId: string; rows: { id: string; was: string | null }[] };
+export const tagUndoSchema = z.object({ eventId: EventId, rows: z.array(z.object({ id: z.string().max(100), was: EventId.nullable() })).max(MAX_TAGGED) });
+export type TagUndo = z.infer<typeof tagUndoSchema>;
 
 /** Tags many purchases with one event. Ones that aren't the person's, or already have this tag, are left alone. */
 export async function tagTransactions(ctx: Ctx, eventId: string, ids: string[]): Promise<{ tagged: number; undo: TagUndo }> {
@@ -203,15 +232,18 @@ export async function restoreTags(ctx: Ctx, undo: TagUndo): Promise<void> {
   const rows = undo.rows.slice(0, MAX_TAGGED);
   const before = new Map<string | null, string[]>();
   for (const r of rows) before.set(r.was, [...(before.get(r.was) ?? []), r.id]);
+  const untagged: string[] = [];
   for (const [was, ids] of before) {
     // An earlier tag only goes back if that event is still the person's own; otherwise the purchase ends up with none.
     const back = was !== null && (await ownEvent(ctx, was)) ? was : null;
-    await ctx.db.update(transactions).set({ eventId: back }).where(and(eq(transactions.userId, ctx.userId), eq(transactions.eventId, undo.eventId), inArray(transactions.id, ids)));
+    const done = await ctx.db.update(transactions).set({ eventId: back }).where(and(eq(transactions.userId, ctx.userId), eq(transactions.eventId, undo.eventId), inArray(transactions.id, ids))).returning({ id: transactions.id });
+    if (was === null) untagged.push(...done.map((d) => d.id));
   }
-  // Ones that had a tag before keep the win that tag earned.
+  // Only what this Undo really untagged gives its win back: one tagged for something else since keeps it, and so
+  // does one that had a tag before (that tag earned it).
   await takeBack(
     ctx,
     "tag",
-    rows.filter((r) => r.was === null).map((r) => `tx:${r.id}`),
+    untagged.map((id) => `tx:${id}`),
   );
 }

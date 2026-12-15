@@ -162,6 +162,13 @@
       "when": 1797346075453,
       "tag": "0022_sweet_swordsman",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797348161381,
+      "tag": "0023_volatile_black_bird",
+      "breakpoints": true
     }
   ]
 }

@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { bigint, boolean, doublePrecision, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 
 /**
@@ -111,7 +112,8 @@ export const events = pgTable(
     name: text("name").notNull(),
     createdAt: createdAt(),
   },
-  (t) => [index("events_user_idx").on(t.userId)],
+  // One event per name for each person, whatever the capitals: the database holds the line when two arrive at once.
+  (t) => [index("events_user_idx").on(t.userId), uniqueIndex("events_user_name_idx").on(t.userId, sql`lower(${t.name})`)],
 );
 
 export const transactions = pgTable(

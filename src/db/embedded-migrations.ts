@@ -160,5 +160,6 @@ export const MIGRATION_STATEMENTS: string[] = [
   "ALTER TABLE \"events\" ADD CONSTRAINT \"events_user_id_users_id_fk\" FOREIGN KEY (\"user_id\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;",
   "CREATE INDEX \"events_user_idx\" ON \"events\" USING btree (\"user_id\");",
   "ALTER TABLE \"transactions\" ADD CONSTRAINT \"transactions_event_id_events_id_fk\" FOREIGN KEY (\"event_id\") REFERENCES \"public\".\"events\"(\"id\") ON DELETE set null ON UPDATE no action;",
-  "CREATE INDEX \"tx_event_idx\" ON \"transactions\" USING btree (\"event_id\");"
+  "CREATE INDEX \"tx_event_idx\" ON \"transactions\" USING btree (\"event_id\");",
+  "CREATE UNIQUE INDEX \"events_user_name_idx\" ON \"events\" USING btree (\"user_id\",lower(\"name\"));"
 ];

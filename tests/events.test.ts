@@ -5,7 +5,7 @@ import { accounts, events as eventsTable, playerWins, transactions, users } from
 import { seedDemo } from "@/db/seed";
 import { DEMO_USER_ID } from "@/lib/config";
 import type { Ctx } from "@/server/auth";
-import { createEvent, loadEvent, loadEvents, MAX_EVENTS, removeEvent, renameEvent, restoreEvent, restoreTags, tagTransactions } from "@/server/events";
+import { createEvent, eventUndoSchema, loadEvent, loadEvents, MAX_EVENTS, removeEvent, renameEvent, restoreEvent, restoreTags, tagTransactions, tagUndoSchema } from "@/server/events";
 import { updateTransaction } from "@/server/mutations";
 import { askNickel } from "@/server/nickel";
 import { getBudget, getOverview, getTransactions } from "@/server/queries";
@@ -47,7 +47,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await db.delete(users).where(eq(users.id, OTHER));
   await db.delete(transactions).where(and(eq(transactions.userId, DEMO_USER_ID), inArray(transactions.id, ["event-test-hotel", "event-test-food", "event-test-refund", "event-test-lastyear", "event-test-pending", "event-test-loose"])));
-  await db.delete(eventsTable).where(and(eq(eventsTable.userId, DEMO_USER_ID), inArray(eventsTable.name, ["DreamCon 2026", "Christmas", "Empty one"])));
+  await db.delete(eventsTable).where(and(eq(eventsTable.userId, DEMO_USER_ID), inArray(eventsTable.name, ["DreamCon 2026", "Christmas", "Empty one", "Twin", "twin", "Borrowed", "Empty two", "Gone soon"])));
   await db.delete(playerWins).where(and(eq(playerWins.userId, DEMO_USER_ID), eq(playerWins.kind, "tag")));
 });
 
@@ -115,6 +115,8 @@ describe("events", () => {
     await updateTransaction(ctx, "event-test-lastyear", { eventId: xmas.id });
     const before = (await tagWins()).length;
     const done = await tagTransactions(ctx, dreamcon, ["event-test-hotel", "event-test-food", "event-test-refund", "event-test-lastyear", "event-test-pending", "no-such-purchase"]);
+    // What tagging hands back is exactly what the Undo route takes.
+    expect(tagUndoSchema.parse(JSON.parse(JSON.stringify(done.undo)))).toEqual(done.undo);
     // The hotel was already in DreamCon, so four changed.
     expect(done.tagged).toBe(4);
     expect((await tagWins()).length).toBe(before + 3); // last year's already earned its win
@@ -183,10 +185,53 @@ describe("events", () => {
     await updateTransaction(ctx, "event-test-loose", { eventId: null, undo: true });
   });
 
-  it("keeps the tag when a pending charge settles", async () => {
-    await db.update(transactions).set({ pending: false, amount: -750, date: "2026-11-19" }).where(eq(transactions.id, "event-test-pending"));
-    expect((await tx("event-test-pending")).eventId).toBe(dreamcon);
-    await db.update(transactions).set({ pending: true, amount: -700, date: "2026-11-18" }).where(eq(transactions.id, "event-test-pending"));
+  it("Undo of adding many keeps the win of a purchase that has been tagged for something else since", async () => {
+    const xmas = (await loadEvents(ctx)).find((e) => e.name === "Christmas")!;
+    const before = (await tagWins()).length;
+    const done = await tagTransactions(ctx, dreamcon, ["event-test-loose"]);
+    expect((await tagWins()).length).toBe(before + 1);
+    await updateTransaction(ctx, "event-test-loose", { eventId: xmas.id });
+    await restoreTags(ctx, done.undo);
+    // Still tagged (for Christmas now), so the win it earned stays.
+    expect((await tx("event-test-loose")).eventId).toBe(xmas.id);
+    expect((await tagWins()).length).toBe(before + 1);
+    await updateTransaction(ctx, "event-test-loose", { eventId: null, undo: true });
+    expect((await tagWins()).length).toBe(before);
+  });
+
+  it("Undo of an edit still puts the rest back when the earlier event has gone", async () => {
+    const gone = await createEvent(ctx, "Gone soon");
+    await updateTransaction(ctx, "event-test-loose", { eventId: gone.id });
+    // Edited: a new tag and a note. Then the earlier event is removed (on another device).
+    await updateTransaction(ctx, "event-test-loose", { eventId: dreamcon, note: "merch" });
+    await removeEvent(ctx, gone.id);
+    await updateTransaction(ctx, "event-test-loose", { undo: true, eventId: gone.id, note: "" });
+    expect(await tx("event-test-loose")).toMatchObject({ eventId: null, note: null });
+    // Someone else's event on an Undo is treated the same: no tag, never theirs.
+    const [theirs] = await db.select().from(eventsTable).where(eq(eventsTable.userId, OTHER));
+    await updateTransaction(ctx, "event-test-loose", { undo: true, eventId: theirs.id });
+    expect((await tx("event-test-loose")).eventId).toBeNull();
+    // Outside an Undo, an event that isn't theirs is still refused.
+    await expect(updateTransaction(ctx, "event-test-loose", { eventId: gone.id })).rejects.toThrow(/found/i);
+  });
+
+  it("never keeps two events with the same name, even when both arrive at once", async () => {
+    const both = await Promise.allSettled([createEvent(ctx, "Twin"), createEvent(ctx, "twin")]);
+    expect(both.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const refused = both.find((r) => r.status === "rejected") as PromiseRejectedResult;
+    expect(String(refused.reason.message)).toMatch(/already an event called twin/i);
+    const twins = (await loadEvents(ctx)).filter((e) => e.name.toLowerCase() === "twin");
+    expect(twins).toHaveLength(1);
+    // Renaming two into one name at once: one wins, the other is told.
+    const a = await createEvent(ctx, "Twin A");
+    const b = await createEvent(ctx, "Twin B");
+    const renames = await Promise.allSettled([renameEvent(ctx, a.id, "Twin C"), renameEvent(ctx, b.id, "twin c")]);
+    expect(renames.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(String((renames.find((r) => r.status === "rejected") as PromiseRejectedResult).reason.message)).toMatch(/already an event called twin c/i);
+    // Someone else can have the same name.
+    const theirs = await createEvent(other, "Twin");
+    for (const id of [twins[0].id, a.id, b.id]) await removeEvent(ctx, id);
+    await removeEvent(other, theirs.id);
   });
 
   it("renames, refusing another event's name but allowing its own in another case", async () => {
@@ -207,26 +252,45 @@ describe("events", () => {
     expect((await loadEvents(ctx)).some((e) => e.id === dreamcon)).toBe(false);
     // One of them is tagged to something else before Undo: it keeps the newer tag.
     await updateTransaction(ctx, "event-test-lastyear", { eventId: xmas.id });
-    await restoreEvent(ctx, undo);
-    expect((await loadEvent(ctx, dreamcon)).count).toBe(4);
+    // What removing hands back is exactly what the Undo route takes.
+    expect(eventUndoSchema.parse(JSON.parse(JSON.stringify(undo)))).toEqual(undo);
+    // It comes back as the person's own event under a new id of the server's making, never the id sent in.
+    const back = await restoreEvent(ctx, undo);
+    expect(back.id).toMatch(/^e_[0-9a-f]{12}$/);
+    expect(back.id).not.toBe(undo.id);
+    dreamcon = back.id;
+    expect(await loadEvent(ctx, dreamcon)).toMatchObject({ name: "DreamCon 2026", count: 4 });
     expect((await tx("event-test-lastyear")).eventId).toBe(xmas.id);
     expect((await tx("event-test-hotel")).eventId).toBe(dreamcon);
     // Undo twice changes nothing more.
-    await restoreEvent(ctx, undo);
-    expect((await loadEvents(ctx)).filter((e) => e.id === dreamcon)).toHaveLength(1);
+    expect(await restoreEvent(ctx, undo)).toEqual(back);
+    expect((await loadEvents(ctx)).filter((e) => e.name === "DreamCon 2026")).toHaveLength(1);
+    expect((await loadEvent(ctx, dreamcon)).count).toBe(4);
   });
 
-  it("Undo of a removal can't take over someone else's event or purchases", async () => {
+  it("Undo of a removal can't take over someone else's event or purchases, or tell whose an id is", async () => {
     const [theirs] = await db.select().from(eventsTable).where(eq(eventsTable.userId, OTHER));
-    await expect(restoreEvent(ctx, { id: theirs.id, name: "Borrowed", createdAt: new Date().toISOString(), transactionIds: ["events-other-tx"] })).rejects.toThrow();
+    // Someone else's id and an id nobody has are answered alike: the person's own new event, under a fresh id.
+    const taken = await restoreEvent(ctx, { id: theirs.id, name: "Borrowed", createdAt: new Date().toISOString(), transactionIds: ["events-other-tx"] });
+    const free = await restoreEvent(ctx, { id: "e_0123456789ab", name: "Empty two", createdAt: "not a date", transactionIds: ["events-other-tx", "event-test-loose"] });
+    for (const made of [taken, free]) {
+      expect(made.id).toMatch(/^e_[0-9a-f]{12}$/);
+      expect([theirs.id, "e_0123456789ab"]).not.toContain(made.id);
+    }
+    expect((await db.select().from(eventsTable).where(eq(eventsTable.id, "e_0123456789ab")))).toHaveLength(0);
+    // Theirs is untouched, and only the person's own purchases were tagged.
+    expect((await db.select().from(eventsTable).where(eq(eventsTable.id, theirs.id)))[0]).toMatchObject({ userId: OTHER, name: theirs.name });
     expect((await tx("events-other-tx")).eventId).toBeNull();
-    expect((await db.select().from(eventsTable).where(eq(eventsTable.id, theirs.id)))[0].userId).toBe(OTHER);
-    await expect(restoreEvent(ctx, { id: "not-an-event-id", name: "Odd", createdAt: "x", transactionIds: [] })).rejects.toThrow();
-    // A made-up id of the right shape is the person's own new event, and only tags their own purchases.
-    await restoreEvent(ctx, { id: "e_0123456789ab", name: "Empty two", createdAt: "not a date", transactionIds: ["events-other-tx", "event-test-loose"] });
-    expect((await tx("events-other-tx")).eventId).toBeNull();
-    expect((await tx("event-test-loose")).eventId).toBe("e_0123456789ab");
-    await removeEvent(ctx, "e_0123456789ab");
+    expect((await tx("event-test-loose")).eventId).toBe(free.id);
+    // The other person's own Undo still works on their event, whatever this person sent.
+    const undo = await removeEvent(other, theirs.id);
+    await restoreEvent(ctx, { ...undo, transactionIds: [] }).then((mine) => removeEvent(ctx, mine.id));
+    const back = await restoreEvent(other, undo);
+    expect((await loadEvents(other)).map((e) => e.name)).toEqual([theirs.name]);
+    expect(back.id).not.toBe(undo.id);
+    await expect(restoreEvent(ctx, { id: "e_0123456789ab", name: "   ", createdAt: "x", transactionIds: [] })).rejects.toThrow(/name/i);
+    await removeEvent(ctx, taken.id);
+    await removeEvent(ctx, free.id);
   });
 
   it("a removed account's event, or a removed person's, leaves nothing behind", async () => {

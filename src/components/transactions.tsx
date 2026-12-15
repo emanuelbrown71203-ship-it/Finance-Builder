@@ -399,6 +399,8 @@ function TxForm({ tx, onClose }: { tx: TxView; onClose: () => void }) {
     if (!typed) return setError("Give it a name of up to 60 letters.");
     setSaving(true);
     setError(null);
+    // An event made for this save, so it can be taken away again if the save doesn't go through.
+    let justMade: string | null = null;
     try {
       // A new event is made first, so the purchase has something to be tagged with. A name already in use is that event.
       let tag: { id: string; name: string } | null = eventOptions.find((e) => e.id === eventId) ?? null;
@@ -408,7 +410,11 @@ function TxForm({ tx, onClose }: { tx: TxView; onClose: () => void }) {
           setSaving(false);
           return setError("Give the event a name, or pick None.");
         }
-        tag = eventOptions.find((e) => e.name.toLowerCase() === wanted.toLowerCase()) ?? (await send<{ event: { id: string; name: string } }>("POST", "/api/events", { name: wanted })).event;
+        tag = eventOptions.find((e) => e.name.toLowerCase() === wanted.toLowerCase()) ?? null;
+        if (!tag) {
+          tag = (await send<{ event: { id: string; name: string } }>("POST", "/api/events", { name: wanted })).event;
+          justMade = tag.id;
+        }
       }
       const renamed = nameChanged && scope === "every" ? await renameEvery(tx.id, typed, exact, true) : null;
       const body: { category?: string; remember?: boolean; note?: string; name?: string; eventId?: string | null } = {};
@@ -417,6 +423,7 @@ function TxForm({ tx, onClose }: { tx: TxView; onClose: () => void }) {
       if (nameChanged && scope === "one") body.name = typed;
       if ((tag?.id ?? null) !== tx.eventId) body.eventId = tag?.id ?? null;
       const result = Object.keys(body).length > 0 ? await send<{ moved: number; undo: UndoInfo | null }>("PATCH", `/api/transactions/${tx.id}`, body) : null;
+      justMade = null;
 
       const label = category(categoryKey).label;
       const shown = nameChanged ? typed : tx.name;
@@ -427,7 +434,11 @@ function TxForm({ tx, onClose }: { tx: TxView; onClose: () => void }) {
         !renamed && !body.name && !changed && body.eventId === undefined && body.note !== undefined ? "Note saved" : "",
       ].filter(Boolean);
       if (parts.length > 0) {
-        nickelReact(renamed || body.name ? { type: "task", task: "rename" } : changed ? { type: "task", task: "category" } : tag && body.eventId ? { type: "task", task: "tag", name: tag.name } : { type: "task", task: "note" });
+        // Taking a tag off is nothing to cheer.
+        if (renamed || body.name) nickelReact({ type: "task", task: "rename" });
+        else if (changed) nickelReact({ type: "task", task: "category" });
+        else if (tag && body.eventId) nickelReact({ type: "task", task: "tag", name: tag.name });
+        else if (body.note !== undefined) nickelReact({ type: "task", task: "note" });
         toast(parts.join(" "), {
           action: {
             label: "Undo",
@@ -449,6 +460,8 @@ function TxForm({ tx, onClose }: { tx: TxView; onClose: () => void }) {
       }
       onClose();
     } catch (e) {
+      // The save didn't go through, so the event made for it isn't left behind with nothing in it.
+      if (justMade) await send("DELETE", `/api/events/${justMade}`).catch(() => {});
       setError(e instanceof Error ? e.message : "Couldn’t save. Try again.");
       setSaving(false);
     }
