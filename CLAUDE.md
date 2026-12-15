@@ -94,7 +94,8 @@ for it to be remembered and used whenever an app is built.
   server because `withUser` runs each request inside the person's own (`src/server/category-scope.ts`).
   Saving a category checks it's built in or the person's own (`isUsableCategory`).
 - **Event tags are only a label** (the owner's rule: "DreamCon", "Christmas"). A purchase can carry one
-  event (`transactions.event_id` → `events`, the person's own, names unique ignoring case, at most 60), set
+  event (`transactions.event_id` → `events`, the person's own, names unique ignoring case (the database holds
+  that too: `events_user_name_idx`), at most 60), set
   from the transaction editor ("Event", with "+ New event…") or in bulk from the event's own screen ("Add
   purchases", up to 200 at a time). **Nothing under `src/lib/finance/` may read it**: budgets, bills, the
   plan and "free to spend" are the same with or without a tag (a test checks the budget doesn't move). An
@@ -102,10 +103,14 @@ for it to be remembered and used whenever an app is built.
   (`src/server/events.ts`: `loadEvents`, `loadEvent`, with where it went and year by year). Spending has an
   Events tab (`/events`, one event at `/events?open=<id>` with Back). Tagging, renaming and removing all have
   Undo (removing an event untags its purchases and Undo puts both back); every write checks the event and
-  the purchases are the person's own (`ownEvent`); the tag stays when a pending charge settles or a
-  statement confirms an Apple Card tap. Tagging is a win (`tag`). Nickel answers "how much did I spend on
-  DreamCon?" (`eventAnswer`). The partner's look-only view can read events, never change them. Not in the
-  Claude connector.
+  the purchases are the person's own (`ownEvent`), and **an Undo never uses an event id from the request**: a
+  removed event comes back under a new id made on the server (`restoreEvent`), so someone else's id and one
+  nobody has are answered alike. The tag stays when a pending charge settles or a statement confirms an Apple
+  Card tap. Tagging is a win (`tag`). Nickel answers "how much did I spend on DreamCon?" (`eventAnswer`): early
+  only for a question plainly about spending on it, while the bare name and "what did X cost?" wait until
+  everything else has had its turn, so a goal, a bill, a card, a store or a hello that shares the name keeps
+  its own answer, and a plea after a purchase "no" is still held. The partner's look-only view can read
+  events, never change them. Not in the Claude connector.
 - **The app has five places** (`src/components/nav.tsx`): Home, Spending, Bills, Wealth, You. No "More"
   menu. Spending switches Budget / Transactions / Events with tabs under the title. **Wealth's four screens (Net
   worth, Savings, Investing, Debt payoff) each stand on their own**, with their own title and no tabs, as
