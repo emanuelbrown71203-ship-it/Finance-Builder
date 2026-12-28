@@ -1,13 +1,14 @@
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { getDb, type DB } from "@/db";
-import { accounts, balanceSnapshots, holdings, items, transactions, users } from "@/db/schema";
+import { accounts, balanceSnapshots, categoryRules, holdings, items, transactions, users } from "@/db/schema";
 import type { Ctx } from "@/server/auth";
 import { decryptSecret, encryptSecret } from "@/server/crypto";
 import { createEvent } from "@/server/events";
 import { updateTransaction } from "@/server/mutations";
 import { addAccountsLinkToken, clearNewAccounts, handleWebhook, refreshItem, syncAllForUser, syncItem, type PlaidLike } from "@/server/plaid";
-import { getNetWorth, getOverview } from "@/server/queries";
+import { merchantKey } from "@/lib/finance/recurring";
+import { getBudget, getNetWorth, getOverview } from "@/server/queries";
 
 /**
  * Drives the bank sync with a stand-in for Plaid that returns responses in
@@ -284,5 +285,35 @@ describe("a new account at a bank already linked (a new SoFi vault)", () => {
     expect((await db.select().from(accounts).where(eq(accounts.itemId, ITEM))).map((a) => a.plaidAccountId).sort()).toEqual(["p-card", "p-checking"]);
     expect(await db.select().from(holdings).where(eq(holdings.userId, USER))).toHaveLength(0);
     expect((await db.select().from(items).where(eq(items.id, ITEM)))[0].status).toBe("ok");
+  });
+});
+
+describe("money moved to or from your own vault", () => {
+  const sync = async (added: object[]) => {
+    const [{ cursor }] = await db.select({ cursor: items.cursor }).from(items).where(eq(items.id, ITEM));
+    await syncItem(db, ITEM, fakePlaid({ cardBalance: 325, pages: [{ next_cursor: cursor!, added }] }).client, now);
+    const rows = await db.select().from(transactions).where(eq(transactions.userId, USER));
+    return Object.fromEntries(rows.map((t) => [t.plaidTransactionId, t]));
+  };
+
+  it("is a transfer, whatever the bank files it under, so the month's money in and spending don't move", async () => {
+    const before = (await getBudget(ctx, "2026-11")).plan;
+    const byId = await sync([
+      // The bank called the money coming back out of the vault income, and the money going in a purchase.
+      tx("t-vault-back", "p-checking", "2026-11-15", "From Trip Vault", -300, "INCOME", "INCOME_OTHER_INCOME"),
+      tx("t-vault-in", "p-checking", "2026-11-07", "To Trip Vault", 300, "GENERAL_SERVICES", "GENERAL_SERVICES_OTHER_GENERAL_SERVICES"),
+    ]);
+    expect(byId["t-vault-back"]).toMatchObject({ amount: 30000, category: "transfer" });
+    expect(byId["t-vault-in"]).toMatchObject({ amount: -30000, category: "transfer" });
+    const after = (await getBudget(ctx, "2026-11")).plan;
+    expect(after.incomeReceived).toBe(before.incomeReceived);
+    expect(after.everydaySpent).toBe(before.everydaySpent);
+    expect(after.leftToSpend).toBe(before.leftToSpend);
+  });
+
+  it("keeps the category the owner remembered for it", async () => {
+    await db.insert(categoryRules).values({ id: "rule-vault", userId: USER, merchantKey: merchantKey("From Side Gig Vault"), category: "income" });
+    const byId = await sync([tx("t-vault-own", "p-checking", "2026-11-16", "From Side Gig Vault", -80, "TRANSFER_IN", "TRANSFER_IN_ACCOUNT_TRANSFER")]);
+    expect(byId["t-vault-own"]).toMatchObject({ amount: 8000, category: "income" });
   });
 });

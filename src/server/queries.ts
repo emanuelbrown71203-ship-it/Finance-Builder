@@ -13,7 +13,7 @@ import { noSpendWeek, noSpendWeekOf } from "@/lib/finance/nospend";
 import { overdueSaving, savingHabit, savingTodos, savingTotals, type PutIn, type SavingGoal, type SavingHabit, type SavingMark, type SavingTodo, type SavingTotals } from "@/lib/finance/savings";
 import { monthAhead, spendingShape, type MonthAhead } from "@/lib/finance/forecast";
 import { estimatePaycheck, learnPay, payWeeks, rateFor, usualHours, weekStartOf, type HoursEstimate, type PayModel, type PayRate, type PaySetup, type WeekStartDay, type WorkWeek } from "@/lib/finance/paycheck-hours";
-import { FREQUENCY_LABEL, detectRecurring, monthlyEquivalent, seriesKeyFor, upcomingBetween, type RecurringKind } from "@/lib/finance/recurring";
+import { FREQUENCY_LABEL, detectRecurring, isPay, monthlyEquivalent, seriesKeyFor, upcomingBetween, usualBefore, type RecurringKind } from "@/lib/finance/recurring";
 import { cancelHelp, isKnownSubscription } from "@/lib/finance/subscriptions";
 import { isRoundUp, roundUpName, type Namer } from "@/lib/finance/names";
 import { HttpError } from "./errors";
@@ -366,7 +366,7 @@ function plannedIncome(bundle: RecurringBundle): Map<string, number> {
 
 /** The regular paycheck: the active income series with the most paychecks (interest and dividends aside). */
 function regularPaycheck(bundle: RecurringBundle): RecurringView | null {
-  const pay = bundle.series.filter((s) => s.kind === "income" && s.active && !/\b(interest|dividends?)\b/i.test(`${s.name} ${s.bankName}`));
+  const pay = bundle.series.filter((s) => isPay(s) && s.active);
   return pay.sort((a, b) => b.history.length - a.history.length)[0] ?? null;
 }
 
@@ -583,14 +583,21 @@ function paychecksFor(bundle: RecurringBundle, month: string, today: ISODate): P
   const out: Paycheck[] = [];
   for (const s of bundle.series) {
     // Interest and dividends come on their own; they're money in, but not a paycheck to set lighter.
-    if (s.kind !== "income" || /\b(interest|dividends?)\b/i.test(`${s.name} ${s.bankName}`)) continue;
+    if (!isPay(s)) continue;
     const workdays = s.frequency === "weekly" ? 5 : s.frequency === "monthly" ? 22 : 10;
-    for (const h of s.history) if (h.amount > 0 && monthOf(h.date) === month) out.push({ key: s.key, name: s.name, date: h.date, amount: h.amount, usual: s.amount, received: true, adjusted: false, workdays, source: "in", estimate: null });
+    // Every one that's come in, by the bank's name for it (a series keeps only its latest to hand), oldest first.
+    const paid = bundle.history.filter((t) => t.amount > 0 && seriesKeyFor(t.name, t.amount) === s.key);
+    paid.forEach((h, i) => {
+      if (monthOf(h.date) !== month) return;
+      // One that's in is compared with what pay had been running at just before it, not with today's.
+      const usual = usualBefore(paid, i) ?? s.amount;
+      out.push({ key: s.key, id: h.id, name: s.name, date: h.date, amount: h.amount, usual, received: true, lighter: h.amount < usual * 0.9, adjusted: false, workdays, source: "in", estimate: null });
+    });
     if (!s.active || today > end) continue;
     for (const date of upcomingBetween(s, lateFrom, end)) {
       const set = bundle.incomeAdjust.get(`${s.key}|${date}`);
       const estimate = bundle.hours?.estimates.get(`${s.key}|${date}`) ?? null;
-      out.push({ key: s.key, name: s.name, date, amount: set ?? estimate?.amount ?? s.amount, usual: s.amount, received: false, adjusted: set !== undefined, workdays, source: set !== undefined ? "set" : estimate ? "hours" : "usual", estimate });
+      out.push({ key: s.key, id: null, name: s.name, date, amount: set ?? estimate?.amount ?? s.amount, usual: s.amount, received: false, lighter: false, adjusted: set !== undefined, workdays, source: set !== undefined ? "set" : estimate ? "hours" : "usual", estimate });
     }
   }
   return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
@@ -635,6 +642,7 @@ function budgetFor(ctx: Ctx, bundle: RecurringBundle, limits: Limit[], goalList:
     everydaySpent: monthPlan.everydaySpent,
     leftToSpend: monthPlan.leftToSpend,
     incomeReceived: monthPlan.incomeReceived,
+    incomePay: monthPlan.incomePay,
     billsPaid: monthPlan.billsPaid,
     perDay: monthPlan.perDay,
   };

@@ -363,6 +363,44 @@ describe("sample household", () => {
     expect((await getBudget(ctx, "2026-11")).plan.income).toBe(before.plan.income);
   });
 
+  it("says which paycheck came in light, and how much of the month's money was pay", async () => {
+    const before = await getBudget(ctx, "2026-11");
+    const got = before.paychecks.filter((p) => p.received);
+    expect(got.length).toBeGreaterThan(0);
+    // Each one that's in is a real deposit that can be opened, and none is light.
+    const rows = await db.select().from(transactionsTable).where(inArrayOp(transactionsTable.id, got.map((p) => p.id!)));
+    expect(rows).toHaveLength(got.length);
+    expect(got.every((p) => !p.lighter)).toBe(true);
+    expect(before.paychecks.filter((p) => !p.received).every((p) => p.id === null && !p.lighter)).toBe(true);
+    expect(before.plan.incomePay).toBe(got.reduce((s, p) => s + p.amount, 0));
+    expect((await getOverview(ctx)).plan.incomePay).toBe(before.plan.incomePay);
+
+    // A week off: the latest one lands at a third of the usual.
+    const last = got[got.length - 1];
+    const short = Math.round(last.amount / 3);
+    await db.update(transactionsTable).set({ amount: short }).where(eqOp(transactionsTable.id, last.id!));
+    try {
+      const after = await getBudget(ctx, "2026-11");
+      const light = after.paychecks.find((p) => p.id === last.id)!;
+      expect(light).toMatchObject({ received: true, amount: short, lighter: true });
+      expect(light.usual).toBeGreaterThan(short);
+      expect(after.plan.incomeReceived).toBe(before.plan.incomeReceived - (last.amount - short));
+      expect(after.plan.incomePay).toBe(before.plan.incomePay - (last.amount - short));
+      expect(after.plan.leftToSpend).toBeLessThan(before.plan.leftToSpend);
+    } finally {
+      await db.update(transactionsTable).set({ amount: last.amount }).where(eqOp(transactionsTable.id, last.id!));
+    }
+  });
+
+  it("still knows the paychecks of a month from long ago", async () => {
+    // Eight months back: further than the handful of payments a series keeps to hand.
+    const old = await getBudget(ctx, "2026-03");
+    expect(old.paychecks.length).toBeGreaterThanOrEqual(2);
+    expect(old.paychecks.every((p) => p.received && p.id !== null && !p.lighter)).toBe(true);
+    expect(old.plan.incomePay).toBe(old.paychecks.reduce((s, p) => s + p.amount, 0));
+    expect(old.plan.incomePay).toBeLessThanOrEqual(old.plan.incomeReceived);
+  });
+
   it("shows round-ups as round-ups, kept off Home's latest", async () => {
     const rows = [
       { id: "ru-in", accountId: "demo-savings", name: "Ingles Markets", rawName: "Roundup *INGLES MARKETS #480", amount: 80 },

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { budgetPlan, categoryBudgets, monthProgress, suggestLimits, type BudgetTx } from "@/lib/finance/budget";
-import { BUDGET_CATEGORIES, isReturnedPayment } from "@/lib/categories";
-import { buildMonthPlan } from "@/lib/finance/plan";
+import { BUDGET_CATEGORIES, isOwnVaultMove, isReturnedPayment } from "@/lib/categories";
+import { cameInNote } from "@/components/month-money";
+import { buildMonthPlan, incomeSplit } from "@/lib/finance/plan";
+import type { RecurringSeries } from "@/lib/finance/recurring";
 
 /** The budget engine: everyday spending against limits, rollover, pace, forecast, and a starting budget. */
 
@@ -141,6 +143,11 @@ describe("a starting budget", () => {
     for (const name of ["RETURNED PAYMENT FEE", "RETURNED CHECK CHARGE", "INTERNET PAYMENT - THANKYOU", "Returned item: Nike shoes"]) expect(isReturnedPayment(name)).toBe(false);
   });
 
+  it("knows money moved to or from your own vault from a shop or a person with a similar name", () => {
+    for (const name of ["From Trip Vault", "To Emergency Fund Vault", "FROM TRIP VAULT", "  to holiday vault "]) expect(isOwnVaultMove(name)).toBe(true);
+    for (const name of ["The Vault Bar", "VAULT COFFEE", "Zelle Payment from Vault Media", "From Debbie R Johnson", "Fromage Vault", "TEAM MEMBERS", "From Vault"]) expect(isOwnVaultMove(name)).toBe(false);
+  });
+
   it("trims them all by the same share when they'd add up to more than the month has room for", () => {
     const { limits, trimmed } = suggestLimits([row("dining", dollars(400)), row("groceries", dollars(600))], dollars(800));
     expect(trimmed).toBe(true);
@@ -179,6 +186,45 @@ describe("money expected this month", () => {
     expect(plan.leftToSpend).toBe(210_000 - 5_000);
     // The days still add up to what's expected.
     expect(plan.days.reduce((s, d) => s + d.income, 0)).toBe(210_000);
+  });
+
+  const series = (key: string, name: string, frequency: "biweekly" | "monthly", history: { id: string; date: string; amount: number }[]): RecurringSeries => ({
+    key, name, kind: "income", category: "income", frequency, amount: history[history.length - 1].amount, fixedAmount: false, lastDate: history[history.length - 1].date, nextDate: "2026-12-07", accountId: "a", active: true, priceChange: null, history, firstDate: "2026-08-19", count: 8,
+  });
+
+  it("knows how much of what came in was a paycheck and how much was other money (a tax refund, interest)", () => {
+    const named = (id: string, date: string, amount: number, name: string) => ({ ...tx(id, date, amount, "income"), name });
+    // The series keeps only its latest payments: an older paycheck is still known by the bank's name for it.
+    const pay = series("in:acme payroll", "Acme Payroll", "biweekly", [{ id: "full", date: "2026-11-23", amount: 118_600 }]);
+    // Interest that comes every month is money in, but it isn't pay.
+    const interest = series("in:interest earned", "Interest earned", "monthly", [{ id: "interest", date: "2026-11-20", amount: 411 }]);
+    const plan = buildMonthPlan({
+      ...base,
+      recurring: [pay, interest],
+      transactions: [named("refund", "2026-11-04", 52_000, "IRS TREAS 310"), named("light", "2026-11-09", 41_250, "ACME PAYROLL"), named("interest", "2026-11-20", 411, "Interest earned"), named("full", "2026-11-23", 118_600, "ACME PAYROLL")],
+    });
+    expect(plan.incomeReceived).toBe(52_000 + 41_250 + 411 + 118_600);
+    expect(plan.incomePay).toBe(41_250 + 118_600);
+  });
+
+  it("splits what's come in into paychecks and other money only when the other money is worth a line", () => {
+    expect(incomeSplit(211_850, 159_850)).toEqual({ pay: 159_850, other: 52_000 });
+    // A few dollars of interest isn't, and nor is a month with no paycheck recognised.
+    expect(incomeSplit(160_261, 159_850)).toBeNull();
+    expect(incomeSplit(52_000, 0)).toBeNull();
+    expect(incomeSplit(52_000, undefined)).toBeNull();
+  });
+
+  it("says so on the month's Came in line, on Home and Budget", () => {
+    const f = { month: "2026-11", incomeExpected: 211_850, incomeReceived: 211_850, incomePay: 159_850, billsExpected: 0, billsPaid: 0, savingsPlanned: 0, everydaySpent: 0, leftToSpend: 0 };
+    expect(cameInNote(f, "now")).toBe("All of this month’s money is in: $1,599 in paychecks, $520 other money");
+    expect(cameInNote(f, "past")).toBe("$1,599 in paychecks, $520 other money");
+    expect(cameInNote({ ...f, incomeExpected: 330_450 }, "now", "Acme Payroll")).toBe("$2,119 so far ($1,599 in paychecks, $520 other money), $1,186 still coming (Acme Payroll)");
+    // Nothing extra when it was all paychecks, or no paycheck is recognised.
+    expect(cameInNote({ ...f, incomeReceived: 159_850, incomeExpected: 159_850 }, "now")).toBe("All of this month’s money is in");
+    expect(cameInNote({ ...f, incomeReceived: 159_850, incomeExpected: 278_450 }, "now", "Acme Payroll")).toBe("$1,599 so far, $1,186 still coming (Acme Payroll)");
+    expect(cameInNote({ ...f, incomePay: undefined }, "past")).toBeUndefined();
+    expect(cameInNote(f, "future")).toBe("Expected this month");
   });
 
   it("never expects less than what's arrived, and a finished month is just what happened", () => {

@@ -60,6 +60,15 @@ for it to be remembered and used whenever an app is built.
   recognised the plan expects the usual (middle of the last three months' income) by month's end
   (`usualIncome`, `buildMonthPlan`). The owner is paid every two weeks ("TEAM MEMBERS" is always pay; a
   remember rule files it as Income).
+- **Moving your own money is never income.** Money to or from one of the person's own vaults ("From Trip
+  Vault", "To Emergency Fund Vault": `isOwnVaultMove`) is filed as a transfer when it syncs, whatever the bank
+  calls it (the bank once filed money coming back out of a vault as income, which hid a week off work). A
+  category the person remembered for it still wins. **"Came in" tells pay from other money**: the plan knows
+  the paycheck part of what's come in (`incomePay`, `incomeSplit`; `isPay` says what a paycheck is), Home,
+  Budget and Nickel say "$X in paychecks, $Y other money" once the other money is $20 or more, and the sheet
+  behind "Came in" lists the paychecks (one that landed a tenth or more under what pay had been running at,
+  `usualBefore`, is tagged "In, lighter") and then "Other money in" (a refund, interest), each opening to edit
+  so the person's own money can be filed under Transfers.
 - **A lighter paycheck re-plans the month.** On Budget, "Expected in this month" opens the month's
   paychecks; a coming one can be set to an amount or "1/2/3 days short" (`income_adjustments`, keyed by
   the paycheck's series and date), and the plan uses it (`buildMonthPlan`'s `incomeAdjust`), with Undo.

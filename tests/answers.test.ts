@@ -80,6 +80,9 @@ describe("answering everyday questions from the person's own numbers", () => {
     expect(ask("what's my net worth").text).toBe("Your net worth is $81,234, up $2,100 over the last 30 days.");
     expect(ask("what was my last purchase").text).toBe("The latest is $12.10 at Tartine Bakery on Nov 21.");
     expect(ask("did I get paid").text).toBe("$5,692.64 has come in this month, of about $8,538.96 expected.");
+    // When other money came in too (a refund), he says how much of it was pay.
+    expect((answerQuestion("did I get paid", { ...snap, incomeReceived: 211_850, incomePay: 159_850, incomeExpected: 211_850 }) as Answer).text).toBe("$2,118.50 has come in this month, of about $2,118.50 expected. $1,598.50 of it was paychecks; $520 was other money.");
+    expect((answerQuestion("did I get paid", { ...snap, incomePay: 569_264 }) as Answer).text).toBe("$5,692.64 has come in this month, of about $8,538.96 expected.");
     expect(ask("hi nickel").text).toMatch(/^Hi Sam!/);
     expect(ask("good boy").text).toMatch(/happy beeps/);
   });

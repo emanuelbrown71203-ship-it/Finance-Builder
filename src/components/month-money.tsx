@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronRight } from "lucide-react";
-import type { PlanDay } from "@/lib/finance/plan";
+import { incomeSplit, type PlanDay } from "@/lib/finance/plan";
 import { dollars } from "@/lib/money";
 import { cx } from "./ui";
 
@@ -18,6 +18,8 @@ export type MonthFigures = {
   month: string;
   incomeExpected: number;
   incomeReceived: number;
+  /** Of what's come in, the paychecks (the rest is other money in). Left out, nothing is told apart. */
+  incomePay?: number;
   billsExpected: number;
   billsPaid: number;
   savingsPlanned: number;
@@ -52,6 +54,20 @@ function stillToCome(days: PlanDay[] | undefined, type: "bill" | "income"): stri
   for (const d of days ?? []) for (const e of d.events) if (e.type === type && !e.settled && !names.includes(e.name)) names.push(e.name);
   if (names.length === 0) return "";
   return names.length <= 2 ? names.join(" and ") : `${names[0]}, ${names[1]} and ${names.length - 2} more`;
+}
+
+/**
+ * The line under "Came in": what's in so far and what's still coming, and, when money other than paychecks
+ * came in too, how much of it was pay. A week off shows here even when a refund fills the gap.
+ */
+export function cameInNote(f: MonthFigures, when: "past" | "now" | "future", stillComingFrom = ""): string | undefined {
+  if (when === "future") return "Expected this month";
+  const m = monthMoney(f);
+  const split = incomeSplit(f.incomeReceived, f.incomePay);
+  const parts = split ? `${dollars(split.pay)} in paychecks, ${dollars(split.other)} other money` : "";
+  if (m.stillComing > 0) return `${dollars(m.inSoFar)} so far${parts ? ` (${parts})` : ""}, ${dollars(m.stillComing)} still coming${stillComingFrom ? ` (${stillComingFrom})` : ""}`;
+  if (when === "now") return `All of this month’s money is in${parts ? `: ${parts}` : ""}`;
+  return parts || undefined;
 }
 
 // Spoken for is amber (promised, not spent), never the red that means over.
@@ -114,25 +130,16 @@ function Line({ sign, label, amount, note, dot, tone, strong, bad, children }: {
 export function MonthLedger({ f, when, onPaychecks, tone = "sheet" }: { f: MonthFigures; when: "past" | "now" | "future"; onPaychecks?: () => void; tone?: "sheet" | "hero" }) {
   const m = monthMoney(f);
   const over = m.free < 0;
-  const paychecks = stillToCome(f.days, "income");
   const bills = stillToCome(f.days, "bill");
-  const cameInNote =
-    when === "future"
-      ? "Expected this month"
-      : m.stillComing > 0
-        ? `${dollars(m.inSoFar)} so far, ${dollars(m.stillComing)} still coming${paychecks ? ` (${paychecks})` : ""}`
-        : when === "now"
-          ? "All of this month’s money is in"
-          : undefined;
   const spokenNote =
     m.spokenFor === 0
       ? "Nothing: every bill is paid, and nothing is set aside for goals"
       : [m.billsDue > 0 ? `${dollars(m.billsDue)} for bills still to pay${bills ? ` (${bills})` : ""}` : "", m.saving > 0 ? `${dollars(m.saving)} for your savings goals${f.savingsDone ? ` (${dollars(Math.min(f.savingsDone, m.saving))} put aside)` : ""}` : ""].filter(Boolean).join(", ");
   const cameIn = (
-    <Line sign="+" label="Came in" amount={m.cameIn} note={cameInNote} tone={tone}>
+    <Line sign="+" label="Came in" amount={m.cameIn} note={cameInNote(f, when, stillToCome(f.days, "income"))} tone={tone}>
       {onPaychecks && (
         <span className={cx("mt-0.5 flex items-center gap-0.5 text-small font-bold", tone === "sheet" ? "text-accent-text" : "underline underline-offset-4")}>
-          {when === "past" ? "See paychecks" : "Paychecks: change a lighter one"}
+          {when === "past" ? "See what came in" : "Paychecks and other money"}
           <ChevronRight size={14} aria-hidden />
         </span>
       )}

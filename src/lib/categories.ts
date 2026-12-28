@@ -117,6 +117,15 @@ export function isReturnedPayment(name: string): boolean {
 }
 
 /**
+ * Money moved to or from one of the person's own vaults (a bank's savings pots: "From Trip Vault",
+ * "To Emergency Fund Vault"). It's their own money changing pockets, so it's a transfer, never income or
+ * spending. Banks sometimes file the way back as income, which makes a lighter month look like a usual one.
+ */
+export function isOwnVaultMove(name: string): boolean {
+  return /^(from|to)\s+\S.*\svault$/i.test(name.trim());
+}
+
+/**
  * Maps Plaid’s personal_finance_category onto ours.
  * https://plaid.com/documents/transactions-personal-finance-category-taxonomy.csv
  */

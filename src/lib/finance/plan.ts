@@ -1,5 +1,5 @@
 import { addDays, dayOfMonth, diffDays, eachDay, monthEnd, monthStart, type ISODate } from "../dates";
-import { upcomingBetween, type RecurringSeries, type TxLike } from "./recurring";
+import { isPay, seriesKeyFor, upcomingBetween, type RecurringSeries, type TxLike } from "./recurring";
 
 /**
  * The month plan answers "how much can I still spend this month?" and lays
@@ -32,6 +32,8 @@ export type MonthPlan = {
   /** Income received so far plus paychecks still expected this month. */
   incomeExpected: number;
   incomeReceived: number;
+  /** Of what's come in, the paychecks. The rest is other money in: a tax refund, interest, a gift. */
+  incomePay: number;
   /** Bills (necessities) paid so far plus those still due this month. Extras are everyday spending. */
   billsExpected: number;
   billsPaid: number;
@@ -71,12 +73,15 @@ export function buildMonthPlan(args: {
 
   const recurringTxIds = new Map<string, RecurringSeries>();
   for (const s of recurring) for (const h of s.history) recurringTxIds.set(h.id, s);
+  // A paycheck is known by the bank's name for it: a series keeps only its latest payments to hand.
+  const payKeys = new Set(recurring.filter(isPay).map((s) => s.key));
 
   const days = new Map<ISODate, PlanDay>(
     eachDay(start, end).map((date) => [date, { date, income: 0, bills: 0, everyday: 0, projected: date > today, events: [] }]),
   );
 
   let incomeReceived = 0;
+  let incomePay = 0;
   let billsPaid = 0;
   let everydaySpent = 0;
 
@@ -86,6 +91,7 @@ export function buildMonthPlan(args: {
     const series = recurringTxIds.get(t.id);
     if (t.category === "income") {
       incomeReceived += t.amount;
+      if (payKeys.has(seriesKeyFor(t.name, t.amount))) incomePay += t.amount;
       day.income += t.amount;
       day.events.push({ name: t.name, amount: t.amount, type: "income", settled: true });
     } else if ((series && series.kind !== "income") || billIds?.has(t.id)) {
@@ -145,6 +151,7 @@ export function buildMonthPlan(args: {
     today,
     incomeExpected,
     incomeReceived,
+    incomePay,
     billsExpected,
     billsPaid,
     savingsPlanned,
@@ -170,4 +177,15 @@ export function spendingByCategory(transactions: Pick<TxLike, "amount" | "catego
     .map(([category, spent]) => ({ category, spent }))
     .filter((c) => c.spent > 0)
     .sort((a, b) => b.spent - a.spent);
+}
+
+/**
+ * What's come in, split into paychecks and other money (a tax refund, money someone sent, interest), so a
+ * lighter month of pay still shows when something else fills the gap. Null when there's nothing to tell
+ * apart: no paycheck recognised, or under $20 of other money.
+ */
+export function incomeSplit(received: number, pay: number | undefined): { pay: number; other: number } | null {
+  if (!pay || pay <= 0) return null;
+  const other = received - pay;
+  return other >= 2000 ? { pay, other } : null;
 }

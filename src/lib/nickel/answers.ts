@@ -1,6 +1,7 @@
 import { addDays, addMonths, diffDays, formatShort, monthEnd, monthOf, type ISODate } from "../dates";
 import { eventWhen, purchases } from "../events";
 import { noSpendWeekOf } from "../finance/nospend";
+import { incomeSplit } from "../finance/plan";
 
 /*
  * Answering everyday questions said or typed to Nickel ("what's left to
@@ -18,6 +19,8 @@ export type Snapshot = {
   perDay: number;
   daysLeft: number;
   incomeReceived: number;
+  /** Of what's come in, the paychecks (the rest is other money: a refund, interest). */
+  incomePay?: number;
   incomeExpected: number;
   /** Bills and subscriptions that repeat (or were added by hand), with when each is next due. */
   bills: { name: string; nextDate: ISODate; amount: number; active: boolean; category: string }[];
@@ -516,7 +519,8 @@ export function answerQuestion(question: string, s: Snapshot, last?: LastVerdict
 
   // Money in.
   if (/\b(paycheck|pay check|salary|income|get paid|got paid|money in|how much (do|did) i (make|earn|bring in)|i earn(ed)?)\b/.test(q) && !/\bbefore\b/.test(q)) {
-    return { text: `${money(s.incomeReceived)} has come in this month, of about ${money(s.incomeExpected)} expected.`, href: "/", link: "See the month" };
+    const split = incomeSplit(s.incomeReceived, s.incomePay);
+    return { text: `${money(s.incomeReceived)} has come in this month, of about ${money(s.incomeExpected)} expected.${split ? ` ${money(split.pay)} of it was paychecks; ${money(split.other)} was other money.` : ""}`, href: "/", link: "See the month" };
   }
 
   // Goals.

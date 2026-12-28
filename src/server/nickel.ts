@@ -113,6 +113,7 @@ export async function askNickel(ctx: Ctx, question: string, last: LastVerdict | 
     perDay: overview.plan.perDay,
     daysLeft: overview.plan.daysLeft,
     incomeReceived: overview.plan.incomeReceived,
+    incomePay: overview.plan.incomePay,
     incomeExpected: overview.plan.incomeExpected,
     saving: {
       planned: budget.savings.totals.planned,

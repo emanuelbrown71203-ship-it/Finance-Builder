@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { addDays, addMonths } from "@/lib/dates";
-import { detectRecurring, monthlyEquivalent, upcomingBetween, type TxLike } from "@/lib/finance/recurring";
+import { detectRecurring, monthlyEquivalent, upcomingBetween, usualBefore, type TxLike } from "@/lib/finance/recurring";
 
 let n = 0;
 const tx = (date: string, name: string, dollars: number, category = "entertainment"): TxLike => ({ id: `t${++n}`, date, name, amount: Math.round(dollars * 100), category, accountId: "a" });
@@ -73,5 +73,20 @@ describe("detectRecurring", () => {
   it("detects a yearly charge from two occurrences", () => {
     const [s] = detectRecurring([tx("2025-10-10", "Amazon Prime", -139, "shopping"), tx("2026-10-10", "Amazon Prime", -139, "shopping")], today);
     expect(s).toMatchObject({ frequency: "yearly", nextDate: "2027-10-10", active: true });
+  });
+});
+
+describe("what a paycheck had been running at", () => {
+  it("is the middle of the four before it, so a light one stands out and an old one is judged by its own time", () => {
+    const history = [90_000, 95_000, 100_000, 105_000, 40_000, 108_000].map((amount) => ({ amount }));
+    // The light one, against the four before it.
+    expect(usualBefore(history, 4)).toBe(97_500);
+    // The next one isn't dragged down by it.
+    expect(usualBefore(history, 5)).toBe(97_500);
+    // An early one, from when pay was lower, is compared with what came before it, not with today's pay.
+    expect(usualBefore(history, 2)).toBe(92_500);
+    // Too little to go on.
+    expect(usualBefore(history, 1)).toBeNull();
+    expect(usualBefore(history, 0)).toBeNull();
   });
 });

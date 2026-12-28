@@ -18,6 +18,7 @@ import { GoalDialog, type GoalSheet } from "@/components/goals";
 import { HoursSection, sureLine } from "@/components/hours";
 import { addMonthsToMonth, dayOfMonth, formatShort, monthEnd, monthName, monthOf } from "@/lib/dates";
 import { MonthBar, MonthLedger, type MonthFigures } from "@/components/month-money";
+import { seriesKeyFor } from "@/lib/finance/recurring";
 import { sharePercent, type SavingTodo } from "@/lib/finance/savings";
 import { WINS } from "@/lib/game/progress";
 import { dollars, dollarsExact, parseDollarsToCents } from "@/lib/money";
@@ -132,7 +133,7 @@ function MonthCard({ data, onPaychecks }: { data: BudgetPayload; onPaychecks: ()
   const current = monthOf(data.today);
   const when = data.month < current ? "past" : data.month > current ? "future" : "now";
   const p = data.plan;
-  const f: MonthFigures = { month: data.month, incomeExpected: p.income, incomeReceived: p.incomeReceived, billsExpected: p.bills, billsPaid: p.billsPaid, savingsPlanned: p.saving, everydaySpent: p.everydaySpent, leftToSpend: p.leftToSpend, days: data.monthPlan?.days, savingsDone: data.savings.totals.saved };
+  const f: MonthFigures = { month: data.month, incomeExpected: p.income, incomeReceived: p.incomeReceived, incomePay: p.incomePay, billsExpected: p.bills, billsPaid: p.billsPaid, savingsPlanned: p.saving, everydaySpent: p.everydaySpent, leftToSpend: p.leftToSpend, days: data.monthPlan?.days, savingsDone: data.savings.totals.saved };
   const over = p.leftToSpend < 0;
   const month = monthName(data.month);
   const explain =
@@ -222,7 +223,30 @@ function PaychecksDialog({ data, open, onClose }: { data: BudgetPayload; open: b
           <PaycheckRow key={`${p.key}|${p.date}|${p.amount}`} paycheck={p} />
         ))}
       </ul>
+      {open && <OtherMoneyIn data={data} />}
     </Dialog>
+  );
+}
+
+/**
+ * The month's money in that isn't a paycheck (a refund, interest, money someone sent), so "Came in" explains
+ * itself. Each opens to edit: one that's really the person's own money moving can be filed under Transfers.
+ */
+function OtherMoneyIn({ data }: { data: BudgetPayload }) {
+  const { data: found } = useApi<TransactionsPayload>(`/api/transactions?category=income&month=${data.month}&flow=in&limit=60`);
+  // A paycheck is known by the bank's name for it, the same way the month's sum tells them apart.
+  const paychecks = new Set(data.paychecks.map((p) => p.key));
+  const others = found?.transactions.filter((t) => !paychecks.has(seriesKeyFor(t.bankName, t.amount))) ?? [];
+  if (others.length === 0) return null;
+  return (
+    <section className="mt-5 border-t border-line-soft pt-4">
+      <div className="flex items-baseline justify-between gap-3">
+        <h3 className="font-bold">Other money in</h3>
+        <span className="tabular font-bold">{dollarsExact(others.reduce((sum, t) => sum + t.amount, 0))}</span>
+      </div>
+      <p className="mb-2 mt-1 text-small text-ink-2">Counted as money in, but not a paycheck: a refund, interest, money someone sent you. If one is really your own money moving between accounts, tap it and file it under Transfers, and it stops counting.</p>
+      <TxList transactions={others} today={data.today} grouped={false} />
+    </section>
   );
 }
 
@@ -262,13 +286,18 @@ function PaycheckRow({ paycheck: p }: { paycheck: BudgetPayload["paychecks"][num
           </span>
         </span>
         <span className="flex shrink-0 items-center gap-2">
-          {p.received ? <Tag tone="mint">In</Tag> : p.adjusted ? <Tag tone="canary">{p.amount < (p.estimate?.amount ?? p.usual) ? "Lighter" : "Set by you"}</Tag> : p.source === "hours" ? <Tag tone="sky">From hours</Tag> : <Tag>Expected</Tag>}
+          {p.received ? p.lighter ? <Tag tone="canary">In, lighter</Tag> : <Tag tone="mint">In</Tag> : p.adjusted ? <Tag tone="canary">{p.amount < (p.estimate?.amount ?? p.usual) ? "Lighter" : "Set by you"}</Tag> : p.source === "hours" ? <Tag tone="sky">From hours</Tag> : <Tag>Expected</Tag>}
           <span className="tabular font-bold">
             {p.source === "hours" ? "about " : ""}
             {p.source === "hours" ? dollars(p.amount) : dollarsExact(p.amount)}
           </span>
         </span>
       </div>
+      {p.lighter && (
+        <p className="mt-1 text-small text-ink-2">
+          {dollars(p.usual - p.amount)} under your usual {dollars(p.usual)}.
+        </p>
+      )}
       {p.source === "hours" && p.estimate && (
         <p className="mt-1 text-small text-ink-3">
           {p.estimate.weeks.map((w) => `${Number.isInteger(w.hours) ? w.hours : w.hours.toFixed(2).replace(/0$/, "")} h${w.usual ? " (usual)" : ""}`).join(" + ")} · {sureLine(p.estimate.points, p.estimate.within)}

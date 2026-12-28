@@ -72,6 +72,14 @@ export function merchantKey(name: string): string {
     .trim();
 }
 
+/**
+ * A paycheck: money that comes in on a schedule, interest and dividends aside (they repeat too, but they're
+ * money in, never a paycheck to plan around or set lighter).
+ */
+export function isPay(s: { kind: RecurringKind; name: string; bankName?: string }): boolean {
+  return s.kind === "income" && !/\b(interest|dividends?)\b/i.test(`${s.name} ${s.bankName ?? ""}`);
+}
+
 export function seriesKeyFor(name: string, amount: number): string {
   return `${amount > 0 ? "in" : "out"}:${merchantKey(name)}`;
 }
@@ -80,6 +88,16 @@ function median(values: number[]): number {
   const s = [...values].sort((a, b) => a - b);
   const mid = Math.floor(s.length / 2);
   return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+
+/**
+ * What a paycheck had been running at just before one of its payments: the middle of the four before it. So
+ * a light one stands out, the next isn't dragged down by it, and an old one is judged by its own time, not
+ * by today's pay. Null with fewer than two to go on.
+ */
+export function usualBefore(history: { amount: number }[], index: number): number | null {
+  const before = history.slice(Math.max(0, index - 4), index).map((h) => Math.abs(h.amount));
+  return before.length < 2 ? null : Math.round(median(before));
 }
 
 export function detectRecurring(transactions: TxLike[], today: ISODate): RecurringSeries[] {

@@ -217,6 +217,8 @@ export type BudgetPlanView = {
   leftToSpend: number;
   /** What has come in so far (the rest of `income` is still expected), and what bills have been paid (the rest of `bills` is still due). */
   incomeReceived: number;
+  /** Of what has come in, the paychecks; the rest is other money in (a tax refund, interest). */
+  incomePay: number;
   billsPaid: number;
   /** What's free to spend, spread over the days left. */
   perDay: number;
@@ -225,11 +227,15 @@ export type BudgetPlanView = {
 /** One paycheck in a month: came in, or still expected (at the usual, or what the owner said it'll be). */
 export type Paycheck = {
   key: string;
+  /** The deposit itself once it's in, so it can be opened. Null while it's still expected. */
+  id: string | null;
   name: string;
   date: ISODate;
   amount: number;
   usual: number;
   received: boolean;
+  /** It came in well under the usual (a week off, missed days): at least a tenth less. */
+  lighter: boolean;
   adjusted: boolean;
   /** Working days a paycheck covers (10 for every two weeks), for "2 days short". */
   workdays: number;
