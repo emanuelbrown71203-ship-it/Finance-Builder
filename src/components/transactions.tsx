@@ -5,13 +5,14 @@ import { CATEGORIES, budgetCategories, category, customCategories, isNecessity, 
 import { CategoryEditor } from "./categories";
 import { formatMedium, formatRelativeDay, type ISODate } from "@/lib/dates";
 import { dollarsExact, signedAmount } from "@/lib/money";
-import type { EventsPayload, TxView } from "@/lib/types";
+import type { EventsPayload, IncomePayload, TxView } from "@/lib/types";
 import { validName } from "@/lib/finance/names";
 import { CategoryIcon } from "./category-icon";
 import { ScopeChoice, renameEvery, renamedMessage, undoRename, type Scope } from "./names";
 import { Button, Dialog, ErrorNote, Field, Input, Select, Tag, cx, toast } from "./ui";
 import { send, useApi } from "./use-api";
 import { nickelReact } from "./nickel/store";
+import { labelledMessage } from "@/lib/income";
 import { ChevronDown } from "lucide-react";
 import { PixelIcon } from "./pixel-icons";
 
@@ -189,7 +190,16 @@ export function EventTag({ name }: { name: string }) {
   );
 }
 
-function TxRow({ tx, fresh, onOpen, onCategory, showEvent }: { tx: TxView; fresh: boolean; onOpen: () => void; onCategory: () => void; showEvent: boolean }) {
+/** The stream of income a deposit is in ("Content creation"), as a small tag. A long name is cut short. */
+export function StreamTag({ name }: { name: string }) {
+  return (
+    <Tag tone="mint" className="min-w-0 max-w-[9rem] shrink-0">
+      <span className="truncate">{name}</span>
+    </Tag>
+  );
+}
+
+function TxRow({ tx, fresh, onOpen, onCategory, showEvent, showStream }: { tx: TxView; fresh: boolean; onOpen: () => void; onCategory: () => void; showEvent: boolean; showStream: boolean }) {
   return (
     <li className={cx("rounded-2xl", fresh && "arrived")}>
       <SwipeRow label="Category" onAction={onCategory}>
@@ -203,8 +213,10 @@ function TxRow({ tx, fresh, onOpen, onCategory, showEvent }: { tx: TxView; fresh
             {/* The event tag sits on the second line, so it never squeezes the name. */}
             <span className="flex min-w-0 items-center gap-1.5 text-small text-ink-3">
               {showEvent && tx.eventName && <EventTag name={tx.eventName} />}
+              {showStream && tx.streamName && <StreamTag name={tx.streamName} />}
               <span className="truncate">
-                {category(tx.category).label}, {tx.accountName}
+                {/* The stream already says it's income. */}
+                {showStream && tx.streamName ? tx.accountName : `${category(tx.category).label}, ${tx.accountName}`}
               </span>
             </span>
           </span>
@@ -215,7 +227,7 @@ function TxRow({ tx, fresh, onOpen, onCategory, showEvent }: { tx: TxView; fresh
   );
 }
 
-export function TxList({ transactions, today, grouped = true, hideEvent = false }: { transactions: TxView[]; today: ISODate; grouped?: boolean; /** Inside an event's own screen, where every row has the same tag. */ hideEvent?: boolean }) {
+export function TxList({ transactions, today, grouped = true, hideEvent = false, hideStream = false }: { transactions: TxView[]; today: ISODate; grouped?: boolean; /** Inside an event's own screen, where every row has the same tag. */ hideEvent?: boolean; /** Inside a stream's own screen, likewise. */ hideStream?: boolean }) {
   const fresh = useArrivals(transactions);
   const [openId, setOpenId] = useState<string | null>(null);
   const [pickId, setPickId] = useState<string | null>(null);
@@ -228,7 +240,7 @@ export function TxList({ transactions, today, grouped = true, hideEvent = false 
     if (last && last.date === t.date) last.rows.push(t);
     else days.push({ date: t.date, rows: [t] });
   }
-  const row = (t: TxView) => <TxRow key={t.id} tx={t} fresh={fresh.has(t.id)} onOpen={() => setOpenId(t.id)} onCategory={() => setPickId(t.id)} showEvent={!hideEvent} />;
+  const row = (t: TxView) => <TxRow key={t.id} tx={t} fresh={fresh.has(t.id)} onOpen={() => setOpenId(t.id)} onCategory={() => setPickId(t.id)} showEvent={!hideEvent} showStream={!hideStream} />;
   // A day's round-ups into (or out of) one account show as one line, opened to see each.
   const rows = (list: TxView[]) => {
     const out: ReactNode[] = [];
@@ -386,9 +398,43 @@ function TxForm({ tx, onClose }: { tx: TxView; onClose: () => void }) {
   const [newEvent, setNewEvent] = useState<string | null>(null);
   const events = eventList?.events ?? [];
   const eventOptions = tx.eventId && tx.eventName && !events.some((e) => e.id === tx.eventId) ? [{ id: tx.eventId, name: tx.eventName }, ...events] : events;
+  // Money in can go in one of the person's income streams ("Content creation"): "" is none. Picking one
+  // counts the deposit as income, so the category follows; moving it off income takes the stream away again.
+  const canStream = tx.amount > 0 && !tx.roundUp;
+  const { data: income } = useApi<IncomePayload>(canStream ? "/api/income" : null);
+  const [streamId, setStreamId] = useState(tx.streamId ?? "");
+  const [newStream, setNewStream] = useState<string | null>(null);
+  const [everyDeposit, setEveryDeposit] = useState(true);
+  const streams = income?.streams ?? [];
+  const streamOptions = tx.streamId && tx.streamName && !streams.some((x) => x.id === tx.streamId) ? [{ id: tx.streamId, name: tx.streamName }, ...streams] : streams;
+  const streamPicked = newStream !== null || streamId !== "";
+  const streamChanged = newStream !== null || streamId !== (tx.streamId ?? "");
+  // The category the form showed before picking a stream filed it as Income: un-picking the stream puts it
+  // back, so "None" again never leaves a category change (and its "remember") behind that nobody chose.
+  const [beforeStream, setBeforeStream] = useState<string | null>(null);
+  const pickStream = (value: string) => {
+    setNewStream(value === NEW ? "" : null);
+    if (value !== NEW) setStreamId(value);
+    if (value !== "") {
+      if (categoryKey !== "income") setBeforeStream(categoryKey);
+      setCategoryKey("income");
+    } else if (beforeStream !== null) {
+      setCategoryKey(beforeStream);
+      setBeforeStream(null);
+    }
+  };
+  const pickCategory = (key: string) => {
+    setCategoryKey(key);
+    setBeforeStream(null);
+    if (key !== "income") {
+      setStreamId("");
+      setNewStream(null);
+    }
+  };
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const changed = categoryKey !== tx.category;
+  // Putting a deposit in a stream files it as income itself, so that isn't a category change to save or remember.
+  const changed = categoryKey !== tx.category && !(streamPicked && streamChanged);
   // Only a name that was actually changed is checked: a long bank name left as it is still saves.
   const touched = name !== tx.name;
   const typed = touched ? validName(name) : tx.name;
@@ -401,6 +447,9 @@ function TxForm({ tx, onClose }: { tx: TxView; onClose: () => void }) {
     setError(null);
     // An event made for this save, so it can be taken away again if the save doesn't go through.
     let justMade: string | null = null;
+    // The same for a stream, and for the label put on before the rest was saved.
+    let streamMade: string | null = null;
+    let labelUndo: unknown = null;
     try {
       // A new event is made first, so the purchase has something to be tagged with. A name already in use is that event.
       let tag: { id: string; name: string } | null = eventOptions.find((e) => e.id === eventId) ?? null;
@@ -416,6 +465,26 @@ function TxForm({ tx, onClose }: { tx: TxView; onClose: () => void }) {
           justMade = tag.id;
         }
       }
+      // The income stream: a new one is made first, and a name already in use is that stream.
+      let stream: { id: string; name: string } | null = streamOptions.find((x) => x.id === streamId) ?? null;
+      if (newStream !== null) {
+        const wanted = newStream.replace(/\s+/g, " ").trim();
+        if (!wanted) {
+          setSaving(false);
+          return setError("Give the stream a name, or pick None.");
+        }
+        stream = streamOptions.find((x) => x.name.toLowerCase() === wanted.toLowerCase()) ?? null;
+        if (!stream) {
+          stream = (await send<{ stream: { id: string; name: string } }>("POST", "/api/income", { name: wanted })).stream;
+          streamMade = stream.id;
+        }
+      }
+      // Labelled when a stream was picked; unlabelled only when None was picked and it stays income (moved to
+      // another category, the label simply goes quiet, and Undo of the move brings it back).
+      const relabel = canStream && (stream?.id ?? null) !== tx.streamId && (stream !== null || categoryKey === "income");
+      const every = stream !== null && everyDeposit;
+      const labelled = relabel ? await send<{ labelled: number; undo: unknown }>("POST", "/api/income/label", { transactionId: tx.id, streamId: stream?.id ?? null, every }) : null;
+      labelUndo = labelled?.undo ?? null;
       const renamed = nameChanged && scope === "every" ? await renameEvery(tx.id, typed, exact, true) : null;
       const body: { category?: string; remember?: boolean; note?: string; name?: string; eventId?: string | null } = {};
       if (changed) Object.assign(body, { category: categoryKey, remember });
@@ -424,18 +493,21 @@ function TxForm({ tx, onClose }: { tx: TxView; onClose: () => void }) {
       if ((tag?.id ?? null) !== tx.eventId) body.eventId = tag?.id ?? null;
       const result = Object.keys(body).length > 0 ? await send<{ moved: number; undo: UndoInfo | null }>("PATCH", `/api/transactions/${tx.id}`, body) : null;
       justMade = null;
+      streamMade = null;
 
       const label = category(categoryKey).label;
       const shown = nameChanged ? typed : tx.name;
       const parts = [
         renamed ? renamedMessage(typed, renamed.count) : body.name ? `Renamed this one to ${typed}.` : "",
         changed ? (result?.undo ? `Every ${shown} charge goes to ${label} now.` : `Moved to ${label}.`) : "",
+        labelled ? labelledMessage(stream, shown, every, labelled.labelled) : "",
         body.eventId !== undefined ? (tag ? `Tagged ${tag.name}.` : "Tag removed.") : "",
-        !renamed && !body.name && !changed && body.eventId === undefined && body.note !== undefined ? "Note saved" : "",
+        !renamed && !body.name && !changed && !labelled && body.eventId === undefined && body.note !== undefined ? "Note saved" : "",
       ].filter(Boolean);
       if (parts.length > 0) {
         // Taking a tag off is nothing to cheer.
         if (renamed || body.name) nickelReact({ type: "task", task: "rename" });
+        else if (labelled && stream) nickelReact({ type: "task", task: "stream", name: stream.name });
         else if (changed) nickelReact({ type: "task", task: "category" });
         else if (tag && body.eventId) nickelReact({ type: "task", task: "tag", name: tag.name });
         else if (body.note !== undefined) nickelReact({ type: "task", task: "note" });
@@ -453,6 +525,7 @@ function TxForm({ tx, onClose }: { tx: TxView; onClose: () => void }) {
                   ...(result.undo ? { restore: result.undo } : {}),
                 });
               }
+              if (labelled) await send("POST", "/api/income/restore", { labels: labelled.undo });
               if (renamed) await undoRename(renamed.undo);
             },
           },
@@ -460,8 +533,11 @@ function TxForm({ tx, onClose }: { tx: TxView; onClose: () => void }) {
       }
       onClose();
     } catch (e) {
-      // The save didn't go through, so the event made for it isn't left behind with nothing in it.
+      // The save didn't go through, so the event made for it isn't left behind with nothing in it,
+      // and neither is a label or a stream made on the way.
       if (justMade) await send("DELETE", `/api/events/${justMade}`).catch(() => {});
+      if (labelUndo) await send("POST", "/api/income/restore", { labels: labelUndo }).catch(() => {});
+      if (streamMade) await send("DELETE", `/api/income/${streamMade}`).catch(() => {});
       setError(e instanceof Error ? e.message : "Couldn’t save. Try again.");
       setSaving(false);
     }
@@ -530,7 +606,7 @@ function TxForm({ tx, onClose }: { tx: TxView; onClose: () => void }) {
       </div>
       <Field label="Category" hint={categoryKey === "transfer" ? "Transfers between your own accounts don’t count as income or spending." : isNecessity(categoryKey) ? "A bill: set aside first each month, not counted in a budget." : category(categoryKey).group === "spending" ? "Everyday spending: counts in this category’s budget." : undefined}>
         {(id) => (
-          <Select id={id} value={categoryKey} onChange={(e) => (e.target.value === NEW ? setMakingCategory(true) : setCategoryKey(e.target.value))}>
+          <Select id={id} value={categoryKey} onChange={(e) => (e.target.value === NEW ? setMakingCategory(true) : pickCategory(e.target.value))}>
             {categoryGroups().map((group) => (
               <optgroup key={group.title} label={group.title}>
                 {group.categories.map((c) => (
@@ -553,7 +629,7 @@ function TxForm({ tx, onClose }: { tx: TxView; onClose: () => void }) {
             onDone={(made) => {
               known(made);
               setMakingCategory(false);
-              setCategoryKey(made.key);
+              pickCategory(made.key);
             }}
           />
         </div>
@@ -566,6 +642,37 @@ function TxForm({ tx, onClose }: { tx: TxView; onClose: () => void }) {
             <span className="block text-ink-2">Past ones move too, and new ones land in {category(categoryKey).label} on their own.</span>
           </span>
         </label>
+      )}
+      {canStream && (
+        <div>
+          <Field label="Income stream" hint={streamPicked ? "Counted as income, and added to this stream’s total." : "Where this money came from, like your job or content creation. Picking one counts it as income."}>
+            {(id) => (
+              <Select id={id} value={newStream !== null ? NEW : streamId} onChange={(e) => pickStream(e.target.value)}>
+                <option value="">None</option>
+                {streamOptions.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.name}
+                  </option>
+                ))}
+                <option value={NEW}>+ New stream…</option>
+              </Select>
+            )}
+          </Field>
+          {newStream !== null && (
+            <div className="mt-2">
+              <Field label="New stream’s name">{(id) => <Input id={id} value={newStream} onChange={(e) => setNewStream(e.target.value)} maxLength={40} autoCapitalize="words" enterKeyHint="done" placeholder="Job, Content creation…" autoFocus />}</Field>
+            </div>
+          )}
+          {streamPicked && streamChanged && (
+            <label className="mt-3 flex min-h-12 cursor-pointer items-center gap-3 rounded-control bg-accent-soft px-3.5 py-2 text-small">
+              <input type="checkbox" checked={everyDeposit} onChange={(e) => setEveryDeposit(e.target.checked)} className="size-5 shrink-0 accent-[var(--accent)]" />
+              <span>
+                <span className="block font-bold">Do this for every deposit from {tx.name}</span>
+                <span className="block text-ink-2">Past ones too, and new ones go in on their own. What you pay {tx.name} isn’t touched.</span>
+              </span>
+            </label>
+          )}
+        </div>
       )}
       <div>
         <Field label="Event" hint="For an event or holiday, to see later what it cost. Only a label: your budget stays the same.">

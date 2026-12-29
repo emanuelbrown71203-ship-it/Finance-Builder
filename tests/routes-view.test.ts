@@ -16,6 +16,8 @@ const READ = [
   "game GET",
   "goals GET",
   "goals/[id] GET",
+  "income GET",
+  "income/[id] GET",
   "investments GET",
   "me GET",
   "names GET",

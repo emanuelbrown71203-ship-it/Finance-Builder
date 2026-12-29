@@ -313,7 +313,7 @@ export function NotificationsSection() {
 
       {settings && (
         <>
-          <Row title="Money coming in" detail="Paychecks, refunds, and money people send you, like the other half of the rent.">
+          <Row title="Money coming in" detail="Paychecks, money from your income streams, refunds, and money people send you, like the other half of the rent.">
             <Switch checked={settings.moneyIn} onChange={(on) => void setKind({ moneyIn: on })} label="Money coming in" />
           </Row>
           <Row title="Bill due tomorrow" detail="The day before a bill, Extra or card minimum is due.">

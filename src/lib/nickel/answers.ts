@@ -49,6 +49,10 @@ export type Snapshot = {
   saving?: { planned: number; saved: number; toDo: number; todos: { goalName: string; date: ISODate; remaining: number; status: string }[] };
   /** Events and holidays purchases are tagged with ("DreamCon"), and what each has cost: the latest first. */
   events?: { id: string; name: string; total: number; count: number; first: ISODate | null; last: ISODate | null }[];
+  /** Streams of income the owner named ("Content creation"), and what each has brought in: the biggest this year first. */
+  streams?: { id: string; name: string; month: number; year: number; lastYear: number; count: number }[];
+  /** Income that has no stream yet: this month and this year. */
+  unlabelledIncome?: { month: number; year: number };
   /** The next paycheck still to come: what it's planned at, and the hours behind it when it's worked out from hours. */
   nextPaycheck?: { date: ISODate; amount: number; source: "hours" | "set" | "usual"; hours: { hours: number; usual: boolean }[] | null } | null;
 };
@@ -162,6 +166,56 @@ function eventAnswer(q: string, s: Snapshot, early: boolean): Answer | null {
   if (e.count === 0) return { text: `Nothing is tagged for ${e.name} yet. Tag a purchase and I’ll keep the tally.`, href, link: "See it" };
   if (e.total < 0) return { text: `Only money back is tagged for ${e.name}: ${money(e.total)}.`, href, link: "See it" };
   return { text: `You spent ${money(e.total)} on ${e.name}: ${purchases(e.count).toLowerCase()}, ${eventWhen(e.first, e.last, s.today)}.`, href, link: "See it" };
+}
+
+/** Words that make a question about something other than what a stream brought in, whatever name it shares with one. */
+const STREAM_ELSE = /\b(spen[dt]|spending|costs?|afford|buy|bought|saved?|saving|savings|goals?|budgets?|bills?|due|owed?|when|next|(i|we)( have| ve)? pa(y|id))\b/;
+/** Plainly asking what came in: "make", "earned", "paid me". Never "paid" or "how much" alone, which a bill answers. */
+const STREAM_EARNING = /\b(make|made|making|earn(ed|ing|s)?|income|revenue|bring(s|ing)?|brought|pa(y|ys|id) (me|us|out)|c[ao]me in|coming in)\b/;
+
+/**
+ * What a stream of income has brought in ("how much did I make from content creation?"), and where income comes
+ * from, stream by stream. Asked before the month's money in, which answers when no stream is named. A stream can
+ * share its name with a bill, a goal or a store ("Netflix", "Rent"): early it only answers a question plainly
+ * about earning or "from <its name>"; its bare name waits until everything else has had its turn.
+ */
+function streamAnswer(q: string, s: Snapshot, early: boolean): Answer | null {
+  const streams = s.streams ?? [];
+  if (streams.length === 0) return null;
+  if (!early) {
+    // The bare name, once everything else has had its turn (a bill, a goal, "rent", a store by the same name).
+    const bare = streams.find((x) => plain(x.name) === q);
+    return bare ? streamLine(bare) : null;
+  }
+  if (/\b(streams?|sources?) of income\b|\bincome (streams?|sources?)\b|\b(income|money) comes? from\b|\bincome by (stream|source)\b/.test(q)) {
+    const list = streams.filter((x) => x.year > 0).map((x) => `${x.name} ${money(x.year)}`);
+    const loose = s.unlabelledIncome?.year ?? 0;
+    if (list.length === 0) return { text: loose > 0 ? `Nothing is in a stream yet this year: ${money(loose)} has come in with no label.` : "Nothing has come in yet this year.", href: "/income", link: "See income" };
+    return { text: `This year: ${list.join(", ")}${loose > 0 ? `, and ${money(loose)} with no label yet` : ""}.`, href: "/income", link: "See income" };
+  }
+  if (STREAM_ELSE.test(q)) return null;
+  const t = ` ${q} `;
+  const earning = STREAM_EARNING.test(q);
+  const taken = () => Boolean(mentioned(q, s.goals) || mentioned(q, s.bills.filter((b) => b.active)));
+  // The whole name first; a telling word alone ("content" for "Content creation") only for a question plainly
+  // about earning, and never when a goal or a bill goes by that word.
+  let found: (typeof streams)[number] | null = streams.filter((x) => plain(x.name) && t.includes(` ${plain(x.name)} `)).sort((a, b) => b.name.length - a.name.length)[0] ?? null;
+  if (found) {
+    const name = plain(found.name);
+    if (!earning && !t.includes(` from ${name} `) && !t.includes(` from my ${name} `)) return null;
+  } else {
+    if (!earning || taken()) return null;
+    found = streams.find((x) => plain(x.name).split(" ").some((w) => telling(w) && t.includes(` ${w} `))) ?? null;
+  }
+  return found ? streamLine(found) : null;
+}
+
+/** "Content creation has brought in $250 this year, $100.58 of it this month." */
+function streamLine(found: NonNullable<Snapshot["streams"]>[number]): Answer {
+  const href = `/income?open=${found.id}`;
+  if (found.year <= 0) return { text: `Nothing has come in from ${found.name} this year yet.${found.lastYear > 0 ? ` Last year it brought in ${money(found.lastYear)}.` : ""}`, href, link: "See it" };
+  const thisMonth = found.month <= 0 ? ", nothing yet this month" : found.month >= found.year ? ", all of it this month" : `, ${money(found.month)} of it this month`;
+  return { text: `${found.name} has brought in ${money(found.year)} this year${thisMonth}.`, href, link: "See it" };
 }
 
 /** The known name (a bill, a goal) that the question mentions, if any: whole name first, then a telling word. */
@@ -517,6 +571,10 @@ export function answerQuestion(question: string, s: Snapshot, last?: LastVerdict
     return { text: `Next payday looks like ${days === 0 ? "today" : days === 1 ? "tomorrow" : `${formatShort(s.nextPayday)}, in ${days} days`}.`, href: "/", link: "See the month" };
   }
 
+  // What one stream of income has brought in, or all of them: before the month's money in, which is the answer when none is named.
+  const stream = streamAnswer(q, s, true);
+  if (stream) return stream;
+
   // Money in.
   if (/\b(paycheck|pay check|salary|income|get paid|got paid|money in|how much (do|did) i (make|earn|bring in)|i earn(ed)?)\b/.test(q) && !/\bbefore\b/.test(q)) {
     const split = incomeSplit(s.incomeReceived, s.incomePay);
@@ -635,6 +693,9 @@ export function answerQuestion(question: string, s: Snapshot, last?: LastVerdict
   // An event by its bare name, or "what did DreamCon cost?": last, so a goal, a bill or a hello by the same name came first.
   const named = eventAnswer(q, s, false);
   if (named) return named;
+  // A stream by its bare name, last for the same reason.
+  const namedStream = streamAnswer(q, s, false);
+  if (namedStream) return namedStream;
 
   if (/\bbudget\b/.test(q)) {
     return { text: `${money(s.leftToSpend)} is free to spend this month, after every bill and your savings: about ${money(s.perDay)} a day for ${s.daysLeft} days.`, href: "/budget", link: "See budget" };

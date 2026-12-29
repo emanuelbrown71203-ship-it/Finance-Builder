@@ -5,12 +5,13 @@ import { Configuration, CountryCode, PlaidApi, PlaidEnvironments, Products, type
 import type { DB } from "@/db";
 import { accounts, balanceSnapshots, holdings, items, transactions } from "@/db/schema";
 import { categoryFromPlaid, isOwnVaultMove, isReturnedPayment } from "@/lib/categories";
+import { payerCanFile } from "@/lib/income";
 import { APP_NAME, DEFAULT_TIMEZONE, plaidConfig } from "@/lib/config";
 import { addDays, todayIn, type ISODate } from "@/lib/dates";
 import { merchantKey } from "@/lib/finance/recurring";
 import { SecretFormatError, decryptSecret, encryptSecret, sha256 } from "./crypto";
 import { HttpError, describeError } from "./errors";
-import { loadRules } from "./rules";
+import { loadRules, loadStreamRules } from "./rules";
 import { checkBills } from "./tasks-link";
 import { afterSync } from "./notifications";
 
@@ -422,6 +423,14 @@ async function syncTransactions(db: DB, item: typeof items.$inferSelect, accessT
 
   // Merchants the owner has given a fixed category beat the bank's guess.
   const rules = await loadRules(db, item.userId);
+  // Payers the owner put in an income stream: money in from them is that stream's income.
+  const streamRules = await loadStreamRules(db, item.userId);
+  // What kind of account each one is: a payer only files money into a bank account (`payerCanFile`).
+  const accountTypes = new Map<string, string>();
+  if (streamRules.size > 0) {
+    const kinds = await db.select({ id: accounts.id, type: accounts.type }).from(accounts).where(eq(accounts.userId, item.userId));
+    for (const a of kinds) accountTypes.set(a.id, a.type);
+  }
   const inserts: (typeof transactions.$inferInsert)[] = [];
   // Rows whose Plaid id we’ve taken over, so the matching "removed" entry doesn’t delete them.
   const adopted = new Set<string>();
@@ -431,7 +440,17 @@ async function syncTransactions(db: DB, item: typeof items.$inferSelect, accessT
     // A bounced payment isn't spending, whatever the bank files it under. Nor is money moved to or from the
     // person's own vault income or spending: unless they filed it themselves, it's a transfer.
     const guess = isOwnVaultMove(t.name) ? "transfer" : categoryFromPlaid(t.personal_finance_category?.primary, t.personal_finance_category?.detailed);
-    const category = isReturnedPayment(t.name) ? "transfer" : (rules.get(merchantKey(t.merchant_name || t.name)) ?? guess);
+    const payer = merchantKey(t.merchant_name || t.name);
+    // Money in from a payer remembered for an income stream is income in that stream, before any category
+    // remembered for the same company (that one is about what's bought there). Never the person's own money
+    // (a round-up, a vault move) or money back (on a card, a refund): `payerCanFile`.
+    const remembered = isReturnedPayment(t.name) ? undefined : streamRules.get(payer);
+    const streamId =
+      remembered && payerCanFile({ amount: txValues(t).amount, accountType: accountTypes.get(accountId) ?? "", category: guess, name: t.merchant_name || t.name, bankText: t.name }) ? remembered : undefined;
+    const category = isReturnedPayment(t.name) ? "transfer" : streamId ? "income" : (rules.get(payer) ?? guess);
+    // Filed by a remembered payer, it's locked the way the person's own label is: a later bank update can't
+    // move it, and it stays income if it's taken out of the stream or the stream is removed.
+    const filed = streamId ? { category, streamId, categoryLocked: true } : { category };
     // When a pending charge posts, Plaid sends a new transaction that points at
     // the pending one. Updating that row keeps the person’s category and note.
     const match = existing.get(t.transaction_id) ?? (t.pending_transaction_id ? existing.get(t.pending_transaction_id) : undefined);
@@ -439,11 +458,11 @@ async function syncTransactions(db: DB, item: typeof items.$inferSelect, accessT
       if (t.pending_transaction_id) adopted.add(t.pending_transaction_id);
       await db
         .update(transactions)
-        .set({ ...txValues(t), accountId, plaidTransactionId: t.transaction_id, ...(match.categoryLocked ? {} : { category }) })
+        .set({ ...txValues(t), accountId, plaidTransactionId: t.transaction_id, ...(match.categoryLocked ? {} : filed) })
         .where(and(eq(transactions.id, match.id), eq(transactions.userId, item.userId)));
     } else {
-      inserts.push({ id: crypto.randomUUID(), userId: item.userId, accountId, plaidTransactionId: t.transaction_id, category, createdAt: now, ...txValues(t) });
-      existing.set(t.transaction_id, { id: inserts[inserts.length - 1].id, categoryLocked: false });
+      inserts.push({ id: crypto.randomUUID(), userId: item.userId, accountId, plaidTransactionId: t.transaction_id, streamId: null, createdAt: now, ...filed, ...txValues(t) });
+      existing.set(t.transaction_id, { id: inserts[inserts.length - 1].id, categoryLocked: Boolean(streamId) });
     }
   }
   for (let i = 0; i < inserts.length; i += 400) await db.insert(transactions).values(inserts.slice(i, i + 400)).onConflictDoNothing();

@@ -25,7 +25,7 @@ Passbook follows the same house style as the owner's other apps (written down in
 - Five places, all in the bar along the bottom on a phone (a menu down the side on a wide screen):
   **Home**, **Spending** (Budget and Transactions, switched with tabs under the title), **Bills**,
   **Wealth** and **You** (your level and badges, the weekly recap, accounts, names, activity and
-  Settings). No "More" menu. Wealth's four screens (Net worth, Savings, Investing, Debt payoff) each
+  Settings). No "More" menu. Wealth's five screens (Net worth, Income, Savings, Investing, Debt payoff) each
   stand on their own: on a phone the Wealth button opens a sheet to pick one; on a wide screen the side
   menu lists them separately.
 - **Pull down at the top of any screen to refresh.** It checks the banks, reloads every number and
@@ -46,6 +46,7 @@ Passbook follows the same house style as the owner's other apps (written down in
 | Spending | Names | Bank code that could be clearer, with a suggested name to keep or change, and every name you've given. Reached from Transactions and You. |
 | Bills | Bills | Two lists, found from history plus any you add by hand (repeating or a one-off coming up): **Bills**, what you must pay (rent, utilities, insurance, loans, phone), set aside each month; and **Extras**, subscriptions you could live without, which count against your budget. One tap moves a charge between them. Upcoming due dates, what bills and Extras charged this month and last ("Paid lately"; card payments never count), price-increase alerts, rename, "I cancelled this". Rent, utilities, insurance and loans count as bills from their second month. |
 | Wealth | Net worth | What you own minus what you owe over time, by account. Add things no bank reports (a car, a house) by hand. |
+| Wealth | Income | Your own names for where money comes from ("Job", "Content creation"), and what each has brought in: this month, this year, month by month and year by year, with who pays it. Put a deposit in a stream from its editor, or tap a payer under "No stream yet" and every deposit from them is filed, the new ones on their own. A deposit in a stream counts as income, so a payout the bank filed as something else stops reading as a refund. |
 | Wealth | Savings | Savings balance, monthly saving history, and goals. Each goal with a date gets a **track**: what to put away a month, a week and each payday to make it, whether you're ahead or behind, month-end checkpoints, 25/50/75/100% milestones, and ideas for where the money could come from. |
 | Wealth | Investing | Total, trend, split by type, and holdings with gain or loss. |
 | Wealth | Debt | When the loans will be paid off at today's payments, and what a little extra each month changes. |

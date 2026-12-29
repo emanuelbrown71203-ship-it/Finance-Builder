@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { getDb, type DB } from "@/db";
-import { accounts, balanceSnapshots, categoryRules, holdings, items, transactions, users } from "@/db/schema";
+import { accounts, balanceSnapshots, categoryRules, holdings, incomeStreamRules, incomeStreams, items, transactions, users } from "@/db/schema";
 import type { Ctx } from "@/server/auth";
 import { decryptSecret, encryptSecret } from "@/server/crypto";
 import { createEvent } from "@/server/events";
@@ -315,5 +315,92 @@ describe("money moved to or from your own vault", () => {
     await db.insert(categoryRules).values({ id: "rule-vault", userId: USER, merchantKey: merchantKey("From Side Gig Vault"), category: "income" });
     const byId = await sync([tx("t-vault-own", "p-checking", "2026-11-16", "From Side Gig Vault", -80, "TRANSFER_IN", "TRANSFER_IN_ACCOUNT_TRANSFER")]);
     expect(byId["t-vault-own"]).toMatchObject({ amount: 8000, category: "income" });
+  });
+});
+
+describe("money in from a payer remembered for an income stream", () => {
+  const sync = async (page: { added?: object[]; modified?: object[]; removed?: { transaction_id: string }[] }) => {
+    const [{ cursor }] = await db.select({ cursor: items.cursor }).from(items).where(eq(items.id, ITEM));
+    await syncItem(db, ITEM, fakePlaid({ cardBalance: 325, pages: [{ next_cursor: cursor!, ...page }] }).client, now);
+    const rows = await db.select().from(transactions).where(eq(transactions.userId, USER));
+    return Object.fromEntries(rows.map((t) => [t.plaidTransactionId, t]));
+  };
+
+  it("arrives as income in that stream, whatever the bank files it under, and what's paid to the same company doesn't", async () => {
+    await db.insert(incomeStreams).values({ id: "s_5c0000000001", userId: USER, name: "Videos" });
+    await db.insert(incomeStreamRules).values({ id: "payer-vidco", userId: USER, merchantKey: merchantKey("VIDCO"), streamId: "s_5c0000000001" });
+    // A category the owner remembered for what they buy from the same company.
+    await db.insert(categoryRules).values({ id: "rule-vidco", userId: USER, merchantKey: merchantKey("VIDCO"), category: "entertainment" });
+    const byId = await sync({
+      added: [
+        tx("t-vid-payout", "p-checking", "2026-11-17", "VIDCO", -100.58, "GENERAL_MERCHANDISE", "GENERAL_MERCHANDISE_OTHER_GENERAL_MERCHANDISE"),
+        tx("t-vid-sub", "p-checking", "2026-11-17", "VIDCO", 13.99, "ENTERTAINMENT", "ENTERTAINMENT_TV_AND_MOVIES"),
+        tx("t-vid-none", "p-checking", "2026-11-17", "Someone Else", -20, "INCOME", "INCOME_OTHER_INCOME"),
+      ],
+    });
+    // Filed the way the owner's own label is: locked, so a later bank update can't move it.
+    expect(byId["t-vid-payout"]).toMatchObject({ amount: 10058, category: "income", streamId: "s_5c0000000001", categoryLocked: true });
+    expect(byId["t-vid-sub"]).toMatchObject({ amount: -1399, category: "entertainment", streamId: null });
+    expect(byId["t-vid-none"]).toMatchObject({ category: "income", streamId: null });
+  });
+
+  it("keeps its label when a pending deposit settles", async () => {
+    await sync({ added: [tx("t-vid-pending", "p-checking", "2026-11-18", "VIDCO", -55, "GENERAL_MERCHANDISE", "GENERAL_MERCHANDISE_OTHER_GENERAL_MERCHANDISE", { pending: true })] });
+    const byId = await sync({
+      added: [tx("t-vid-posted", "p-checking", "2026-11-19", "VIDCO", -55, "GENERAL_MERCHANDISE", "GENERAL_MERCHANDISE_OTHER_GENERAL_MERCHANDISE", { pending_transaction_id: "t-vid-pending" })],
+      removed: [{ transaction_id: "t-vid-pending" }],
+    });
+    expect(byId["t-vid-pending"]).toBeUndefined();
+    expect(byId["t-vid-posted"]).toMatchObject({ amount: 5500, category: "income", streamId: "s_5c0000000001", pending: false });
+  });
+
+  it("a pending deposit the owner took out of its stream stays out when it settles", async () => {
+    const before = await sync({ added: [tx("t-vid-out-pending", "p-checking", "2026-11-18", "VIDCO", -41, "GENERAL_MERCHANDISE", "GENERAL_MERCHANDISE_OTHER_GENERAL_MERCHANDISE", { pending: true })] });
+    expect(before["t-vid-out-pending"]).toMatchObject({ streamId: "s_5c0000000001", categoryLocked: true });
+    // Taking a label off leaves the deposit as income, without a stream.
+    await db.update(transactions).set({ streamId: null }).where(eq(transactions.id, before["t-vid-out-pending"].id));
+    const byId = await sync({
+      added: [tx("t-vid-out-posted", "p-checking", "2026-11-19", "VIDCO", -41, "GENERAL_MERCHANDISE", "GENERAL_MERCHANDISE_OTHER_GENERAL_MERCHANDISE", { pending_transaction_id: "t-vid-out-pending" })],
+      removed: [{ transaction_id: "t-vid-out-pending" }],
+    });
+    expect(byId["t-vid-out-posted"]).toMatchObject({ amount: 4100, category: "income", streamId: null, pending: false });
+  });
+
+  it("stays income after a bank update even once its stream is gone", async () => {
+    const before = await sync({ added: [tx("t-vid-kept", "p-checking", "2026-11-18", "VIDCO", -77, "GENERAL_MERCHANDISE", "GENERAL_MERCHANDISE_OTHER_GENERAL_MERCHANDISE")] });
+    expect(before["t-vid-kept"]).toMatchObject({ category: "income", streamId: "s_5c0000000001" });
+    // The payer is forgotten (as when its stream is removed) and the bank sends the deposit again.
+    const [rule] = await db.delete(incomeStreamRules).where(eq(incomeStreamRules.id, "payer-vidco")).returning();
+    await db.update(transactions).set({ streamId: null }).where(eq(transactions.id, before["t-vid-kept"].id));
+    const byId = await sync({ modified: [tx("t-vid-kept", "p-checking", "2026-11-19", "VIDCO", -77, "GENERAL_MERCHANDISE", "GENERAL_MERCHANDISE_OTHER_GENERAL_MERCHANDISE")] });
+    expect(byId["t-vid-kept"]).toMatchObject({ date: "2026-11-19", category: "income", streamId: null });
+    await db.insert(incomeStreamRules).values(rule);
+  });
+
+  it("never files the person's own money or money back: a round-up, a card refund, what the bank calls a refund", async () => {
+    const byId = await sync({
+      added: [
+        tx("t-vid-roundup", "p-checking", "2026-11-18", "VIDCO", -0.42, "TRANSFER_IN", "TRANSFER_IN_ACCOUNT_TRANSFER"),
+        tx("t-vid-cardback", "p-card", "2026-11-18", "VIDCO", -13.99, "ENTERTAINMENT", "ENTERTAINMENT_TV_AND_MOVIES"),
+        tx("t-vid-saysrefund", "p-checking", "2026-11-18", "VIDCO REFUND 8841", -5, "GENERAL_MERCHANDISE", "GENERAL_MERCHANDISE_OTHER_GENERAL_MERCHANDISE", { merchant_name: "VIDCO" }),
+        // A payout the bank calls a transfer is still the payer's money coming in.
+        tx("t-vid-astransfer", "p-checking", "2026-11-18", "VIDCO", -60, "TRANSFER_IN", "TRANSFER_IN_DEPOSIT"),
+      ],
+    });
+    expect(byId["t-vid-roundup"]).toMatchObject({ amount: 42, streamId: null, categoryLocked: false });
+    expect(byId["t-vid-roundup"].category).not.toBe("income");
+    expect(byId["t-vid-cardback"]).toMatchObject({ amount: 1399, streamId: null, categoryLocked: false });
+    expect(byId["t-vid-cardback"].category).not.toBe("income");
+    expect(byId["t-vid-saysrefund"]).toMatchObject({ amount: 500, streamId: null, categoryLocked: false });
+    expect(byId["t-vid-saysrefund"].category).not.toBe("income");
+    expect(byId["t-vid-astransfer"]).toMatchObject({ amount: 6000, category: "income", streamId: "s_5c0000000001", categoryLocked: true });
+  });
+
+  it("leaves a deposit the owner filed somewhere else where they put it", async () => {
+    const before = await sync({ added: [tx("t-vid-refund", "p-checking", "2026-11-18", "VIDCO", -13.99, "GENERAL_MERCHANDISE", "GENERAL_MERCHANDISE_OTHER_GENERAL_MERCHANDISE")] });
+    // The owner says this one was money back for the subscription, not a payout.
+    await db.update(transactions).set({ category: "entertainment", categoryLocked: true, streamId: null }).where(eq(transactions.id, before["t-vid-refund"].id));
+    const byId = await sync({ modified: [tx("t-vid-refund", "p-checking", "2026-11-19", "VIDCO", -13.99, "GENERAL_MERCHANDISE", "GENERAL_MERCHANDISE_OTHER_GENERAL_MERCHANDISE")] });
+    expect(byId["t-vid-refund"]).toMatchObject({ date: "2026-11-19", category: "entertainment", streamId: null });
   });
 });

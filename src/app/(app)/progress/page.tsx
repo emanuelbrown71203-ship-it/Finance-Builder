@@ -35,9 +35,10 @@ const DO: Record<WinKind, { what: string; href: string | null }> = {
   review: { what: "Do the weekly review", href: "/recap" },
   hours: { what: "Put in a week’s hours", href: "/budget?hours=1" },
   tag: { what: "Tag a purchase for an event or holiday", href: "/events" },
+  stream: { what: "Put a deposit in an income stream", href: "/income" },
 };
 
-const ORDER: WinKind[] = ["checkin", "budget", "under", "allunder", "sort", "rename", "note", "tag", "bill", "cancel", "goal", "save", "milestone", "plan", "import", "review", "hours", "nospend", "nospendweek"];
+const ORDER: WinKind[] = ["checkin", "budget", "under", "allunder", "sort", "rename", "note", "tag", "stream", "bill", "cancel", "goal", "save", "milestone", "plan", "import", "review", "hours", "nospend", "nospendweek"];
 
 export default function ProgressPage() {
   const { data, error, mutate } = useApi<GamePayload>(GAME_URL);

@@ -3,6 +3,7 @@ import type { SavingsView } from "@/server/queries";
 import type { NameSource } from "./finance/names";
 import type { UserCategory } from "./categories";
 import type { ISODate } from "./dates";
+import type { IncomeTotals, Payer } from "./income";
 import type { NoSpendWeek } from "./finance/nospend";
 import type { MonthAhead } from "./finance/forecast";
 import type { MonthPlan } from "./finance/plan";
@@ -45,6 +46,9 @@ export type TxView = {
   /** The event or holiday this purchase is tagged with ("DreamCon"), if any. Only a label. */
   eventId: string | null;
   eventName: string | null;
+  /** The stream of income this deposit is in ("Content creation"), while it's filed as income. */
+  streamId: string | null;
+  streamName: string | null;
   /** Where `name` came from: a one-off name, a name rule, the automatic tidy-up, or the bank as is. */
   nameSource: NameSource;
   ruleId: string | null;
@@ -313,6 +317,35 @@ export type EventDetail = EventView & {
 
 export type EventsPayload = { today: ISODate; events: EventView[] };
 export type EventPayload = { today: ISODate; event: EventDetail };
+
+/** A stream of income the owner named, with what it has brought in. */
+export type StreamView = { id: string; name: string } & IncomeTotals & {
+  /** Who pays it, as shown on screen, the latest first. */
+  payers: string[];
+};
+
+export type IncomePayload = {
+  today: ISODate;
+  /** The last twelve months ("2026-01"), oldest first. */
+  months: string[];
+  total: IncomeTotals;
+  /** The stream that has brought in most this year first. */
+  streams: StreamView[];
+  /** Income with no stream yet, and who paid it: each one tap from a label. */
+  unlabelled: IncomeTotals & { payers: Payer[] };
+  /** Recent money in that isn't counted as income (a refund, money back), newest first. */
+  other: TxView[];
+};
+
+export type StreamDetail = StreamView & {
+  /** Newest first. */
+  byYear: { year: string; total: number; count: number }[];
+  /** Who pays it, and whether new deposits from them label themselves. */
+  from: (Payer & { remembered: boolean })[];
+  /** Newest first. */
+  transactions: TxView[];
+};
+export type StreamPayload = { today: ISODate; months: string[]; stream: StreamDetail };
 
 export type TransactionsPayload = {
   today: ISODate;

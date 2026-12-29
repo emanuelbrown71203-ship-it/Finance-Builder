@@ -110,7 +110,7 @@ export function Shell({ children }: { children: ReactNode }) {
         Skip to content
       </a>
 
-      {/* Wide screens: the places down the side, with Wealth's four screens listed on their own. */}
+      {/* Wide screens: the places down the side, with Wealth's five screens listed on their own. */}
       <aside className="sticky top-0 hidden h-dvh w-[252px] shrink-0 flex-col gap-5 px-4 py-6 lg:flex">
         <Link href="/" className="flex items-center gap-2.5 px-2">
           <Logo size={34} />
@@ -156,7 +156,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </main>
       </div>
 
-      {/* Phones and upright tablets: all five places along the bottom. Wealth opens a sheet of its four screens. */}
+      {/* Phones and upright tablets: all five places along the bottom. Wealth opens a sheet of its five screens. */}
       <nav aria-label="Main" className="tab-bar fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 gap-1 bg-sheet/95 px-2 pb-[max(6px,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-xl lg:hidden">
         {SECTIONS.map((section) => {
           const active = current.key === section.key;

@@ -100,20 +100,26 @@ export function noSpendStartNote(p: { month: string; end: ISODate; left: number 
   };
 }
 
-export type MoneyInFact = { txId: string; kind: "paycheck" | "refund" | "deposit"; name: string; amount: number; accountName: string };
+/**
+ * Money that came in. "refund" only when there's a reason to call it one (`looksLikeRefund`): a company the
+ * person pays can pay them too. `stream` is the income stream the person put the deposit in, if any.
+ */
+export type MoneyInFact = { txId: string; kind: "paycheck" | "refund" | "deposit"; name: string; amount: number; accountName: string; stream?: { id: string; name: string } | null };
 
-/** A paycheck, a refund, or money someone sent (the partner's half of the rent) arrived. */
+/** A paycheck, a refund, income in one of the person's streams, or money someone sent (the partner's half of the rent) arrived. */
 export function moneyInNote(p: MoneyInFact, amounts = true): Note {
   const money = amounts ? `${dollarsExact(p.amount)} ` : "";
   const into = p.accountName ? `into ${p.accountName}` : "";
-  const title = p.kind === "paycheck" ? "Paycheck arrived" : p.kind === "refund" ? `Refund from ${p.name}` : "Money in";
+  const stream = p.kind === "deposit" ? (p.stream ?? null) : null;
+  const title = p.kind === "paycheck" ? "Paycheck arrived" : p.kind === "refund" ? `Refund from ${p.name}` : stream ? `${stream.name}: money in` : "Money in";
   const body =
     p.kind === "paycheck"
       ? `${money}${into}`.trim()
       : p.kind === "refund"
         ? `${money}back${p.accountName ? ` on ${p.accountName}` : ""}`
         : `${money}from ${p.name}${into ? ` ${into}` : ""}`;
-  return { kind: "in", ref: `in:${p.txId}`, title, body: `${body.charAt(0).toUpperCase()}${body.slice(1)}.`, url: "/transactions", tag: `in:${p.txId}` };
+  const url = stream ? `/income?open=${encodeURIComponent(stream.id)}` : "/transactions";
+  return { kind: "in", ref: `in:${p.txId}`, title, body: `${body.charAt(0).toUpperCase()}${body.slice(1)}.`, url, tag: `in:${p.txId}` };
 }
 
 export type DueTomorrowFact = { key: string; name: string; amount: number; share: number | null };

@@ -1,9 +1,10 @@
-import { and, asc, desc, eq, gte, ilike, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
-import { accounts, balanceSnapshots, budgets, debtPlans, events, goalDeposits, goals, holdings, incomeAdjustments, items, payRates, paySetup, playerWins, recurringOverrides, savingMarks, transactions, userSettings, workHours, type Account } from "@/db/schema";
+import { and, asc, desc, eq, gte, ilike, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
+import { accounts, balanceSnapshots, budgets, debtPlans, events, goalDeposits, incomeStreams, goals, holdings, incomeAdjustments, items, payRates, paySetup, playerWins, recurringOverrides, savingMarks, transactions, userSettings, workHours, type Account } from "@/db/schema";
 import { category, isNecessity } from "@/lib/categories";
 import { DEFAULT_TIMEZONE } from "@/lib/config";
 import { addDays, addMonths, addMonthsToMonth, dayOfMonth, daysInMonth, diffDays, eachDay, formatDistance, formatShort, monthEnd, monthName, monthOf, monthStart, todayIn, weekday, type ISODate } from "@/lib/dates";
 import { goalIdeas, goalPlan } from "@/lib/finance/goalplan";
+import { looksLikeRefund } from "@/lib/income";
 import { dollars, dollarsExact } from "@/lib/money";
 import type { BudgetFact, DueFact, DueTomorrowFact, MoneyInFact, PaidFact, SaveFact } from "@/lib/notifications";
 import { buildMonthPlan, spendingByCategory, type MonthPlan } from "@/lib/finance/plan";
@@ -104,7 +105,7 @@ async function getSyncStatus(ctx: Ctx): Promise<SyncStatus> {
 
 /* ---------- transactions ---------- */
 
-/** What a purchase needs for the screen. Select with `withTxJoins`, which brings the account and the event's name. */
+/** What a purchase needs for the screen. Select it joined to its account, its event (`eventJoin`) and its income stream (`streamJoin`). */
 export const txColumns = {
   id: transactions.id,
   date: transactions.date,
@@ -117,6 +118,8 @@ export const txColumns = {
   customName: transactions.customName,
   eventId: transactions.eventId,
   eventName: events.name,
+  streamId: transactions.streamId,
+  streamName: incomeStreams.name,
   accountId: transactions.accountId,
   accountName: accounts.name,
   accountMask: accounts.mask,
@@ -126,6 +129,8 @@ export const txColumns = {
 
 /** A purchase's event, for its name: only ever the same person's. */
 export const eventJoin = and(eq(events.id, transactions.eventId), eq(events.userId, transactions.userId));
+/** A deposit's income stream, for its name: only ever the same person's. */
+export const streamJoin = and(eq(incomeStreams.id, transactions.streamId), eq(incomeStreams.userId, transactions.userId));
 
 type TxRow = Omit<TxView, "createdAt" | "bankName" | "nameSource" | "ruleId" | "ruleExact" | "roundUp"> & { createdAt: Date; accountType: string };
 export const txView = ({ accountType, ...r }: TxRow, nameFor: Namer): TxView => {
@@ -133,7 +138,9 @@ export const txView = ({ accountType, ...r }: TxRow, nameFor: Namer): TxView => 
   // A round-up reads as one ("Round-up from Ingles Markets"), unless the person named it themselves.
   const roundUp = isRoundUp({ ...r, accountType });
   const name = roundUp && named.source !== "custom" && named.source !== "rule" ? roundUpName(r.amount, named.name, r.rawName ?? r.name) : named.name;
-  return { ...r, name, bankName: r.name, nameSource: named.source, ruleId: named.ruleId, ruleExact: named.exact, createdAt: r.createdAt.toISOString(), ...(roundUp ? { roundUp: true } : {}) };
+  // A stream is a label on income: it only shows while the deposit is filed as income.
+  const stream = r.category === "income" && r.amount > 0 && r.streamName !== null ? { streamId: r.streamId, streamName: r.streamName } : { streamId: null, streamName: null };
+  return { ...r, ...stream, name, bankName: r.name, nameSource: named.source, ruleId: named.ruleId, ruleExact: named.exact, createdAt: r.createdAt.toISOString(), ...(roundUp ? { roundUp: true } : {}) };
 };
 
 export async function getTransactions(
@@ -173,6 +180,7 @@ export async function getTransactions(
       .from(transactions)
       .innerJoin(accounts, eq(accounts.id, transactions.accountId))
       .leftJoin(events, eventJoin)
+      .leftJoin(incomeStreams, streamJoin)
       .where(where)
       .orderBy(desc(transactions.date), desc(transactions.createdAt), desc(transactions.id))
       .limit(filter.limit)
@@ -195,6 +203,7 @@ async function recentTransactions(ctx: Ctx, limit: number): Promise<TxView[]> {
       .from(transactions)
       .innerJoin(accounts, eq(accounts.id, transactions.accountId))
       .leftJoin(events, eventJoin)
+      .leftJoin(incomeStreams, streamJoin)
       .where(eq(transactions.userId, ctx.userId))
       .orderBy(desc(transactions.date), desc(transactions.createdAt), desc(transactions.id))
       .limit(limit),
@@ -209,7 +218,9 @@ async function analysisRows(ctx: Ctx, from: ISODate) {
     .select({ id: transactions.id, date: transactions.date, name: transactions.name, amount: transactions.amount, category: transactions.category, accountId: transactions.accountId, customName: transactions.customName, pending: transactions.pending })
     .from(transactions)
     .where(and(eq(transactions.userId, ctx.userId), gte(transactions.date, from), ne(transactions.category, "transfer")))
-    .orderBy(asc(transactions.date));
+    // A day's rows in the order they arrived, then by id: without a tie-break Postgres may hand one day's rows
+    // back in a different order from one read to the next, and the plan's day lists would shuffle.
+    .orderBy(asc(transactions.date), asc(transactions.createdAt), asc(transactions.id));
 }
 
 /* ---------- recurring ---------- */
@@ -1121,8 +1132,9 @@ export async function notifyFacts(ctx: Ctx): Promise<{
     loadNamer(ctx),
     // Transfers included: money someone sends (the partner's half of the rent) arrives as one.
     ctx.db
-      .select({ id: transactions.id, date: transactions.date, name: transactions.name, amount: transactions.amount, category: transactions.category, accountId: transactions.accountId, customName: transactions.customName })
+      .select({ id: transactions.id, date: transactions.date, name: transactions.name, rawName: transactions.rawName, amount: transactions.amount, category: transactions.category, accountId: transactions.accountId, customName: transactions.customName, streamId: transactions.streamId, streamName: incomeStreams.name })
       .from(transactions)
+      .leftJoin(incomeStreams, streamJoin)
       .where(and(eq(transactions.userId, ctx.userId), gte(transactions.date, addDays(ctx.today, -2 * SHORT_DAYS)), lte(transactions.date, ctx.today))),
   ]);
   const pending = new Set(bundle.history.filter((t) => t.pending).map((t) => t.id));
@@ -1152,17 +1164,31 @@ export async function notifyFacts(ctx: Ctx): Promise<{
   const paycheckIds = new Set(bundle.series.filter((s) => s.kind === "income").flatMap((s) => s.history.map((h) => h.id)));
   const transfers = recent.filter((t) => t.category === "transfer");
   const moneyIn: MoneyInFact[] = [];
+  // Money in that's neither income nor a transfer is only called a refund when it looks like one (it came
+  // back on a card, the bank says so, or that much was spent at the same place lately): a company the person
+  // pays can pay them too. What was spent is only looked up when there's such a deposit to judge.
+  const isIn = (t: (typeof recent)[number]) => t.amount >= 100 && t.date >= from && accountById.has(t.accountId);
+  const toJudge = recent.some((t) => isIn(t) && t.category !== "income" && t.category !== "transfer");
+  const spentLately = toJudge
+    ? await ctx.db
+        .select({ name: transactions.name, amount: transactions.amount, date: transactions.date })
+        .from(transactions)
+        .where(and(eq(transactions.userId, ctx.userId), lt(transactions.amount, 0), gte(transactions.date, addDays(ctx.today, -(90 + SHORT_DAYS))), lte(transactions.date, ctx.today)))
+    : [];
   for (const t of recent) {
     const account = accountById.get(t.accountId);
-    if (!account || t.amount < 100 || t.date < from) continue;
+    if (!account || !isIn(t)) continue;
     const base = { txId: t.id, name: nameFor(t).name, amount: t.amount, accountName: account.name };
-    if (t.category === "income") moneyIn.push({ ...base, kind: paycheckIds.has(t.id) ? "paycheck" : "deposit" });
+    if (t.category === "income") moneyIn.push({ ...base, kind: paycheckIds.has(t.id) ? "paycheck" : "deposit", stream: t.streamId && t.streamName ? { id: t.streamId, name: t.streamName } : null });
     else if (t.category === "transfer") {
       // A card payment lands on the card as a transfer: not money in.
       if (account.type !== "depository") continue;
       const own = transfers.some((o) => o.accountId !== t.accountId && o.amount === -t.amount && Math.abs(diffDays(o.date, t.date)) <= SHORT_DAYS);
       if (!own) moneyIn.push({ ...base, kind: "deposit" });
-    } else moneyIn.push({ ...base, kind: "refund" });
+    } else {
+      const refund = looksLikeRefund({ name: t.name, amount: t.amount, date: t.date, onCard: account.type === "credit", bankText: t.rawName ?? "" }, spentLately);
+      moneyIn.push({ ...base, kind: refund ? "refund" : "deposit" });
+    }
   }
 
   const tomorrow = addDays(ctx.today, 1);

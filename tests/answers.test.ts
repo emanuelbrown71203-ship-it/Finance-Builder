@@ -469,3 +469,65 @@ describe("what an event or holiday cost", () => {
     for (const q of [plea, "come on, I already spent so much on dreamcon", "please, dreamcon"]) expect(answerQuestion(q, withEvents, last), q).toEqual(answerQuestion(q, snap, last));
   });
 });
+
+describe("income streams", () => {
+  const streams = [
+    { id: "s_111111111111", name: "Job", month: 143_179, year: 1_243_029, lastYear: 0, count: 14 },
+    { id: "s_222222222222", name: "Content creation", month: 10_058, year: 25_000, lastYear: 4_000, count: 3 },
+    { id: "s_333333333333", name: "Tutoring", month: 0, year: 0, lastYear: 0, count: 0 },
+    { id: "s_444444444444", name: "Paycheck", month: 0, year: 5_000, lastYear: 0, count: 1 },
+  ];
+  const withStreams: Snapshot = { ...snap, streams, unlabelledIncome: { month: 0, year: 82_387 } };
+  const askS = (q: string) => answerQuestion(q, withStreams) as Answer;
+
+  it("says what one stream has brought in, by its name", () => {
+    for (const q of ["How much did I make from content creation?", "how much have I earned from Content Creation this year", "content creation income", "what has content creation paid me?"]) {
+      expect(askS(q), q).toEqual({ text: "Content creation has brought in $250 this year, $100.58 of it this month.", href: "/income?open=s_222222222222", link: "See it" });
+    }
+    expect(askS("how much did I make from my job?")).toMatchObject({ text: "Job has brought in $12,430.29 this year, $1,431.79 of it this month.", href: "/income?open=s_111111111111" });
+  });
+
+  it("says so when a stream has brought in nothing yet this year", () => {
+    expect(askS("how much did I make from tutoring?").text).toBe("Nothing has come in from Tutoring this year yet.");
+    expect((answerQuestion("how much did I make from tutoring?", { ...withStreams, streams: [{ ...streams[2], lastYear: 30_000 }] }) as Answer).text).toBe("Nothing has come in from Tutoring this year yet. Last year it brought in $300.");
+  });
+
+  it("says where income comes from, the biggest first, with what has no label", () => {
+    for (const q of ["Where does my income come from?", "what are my income streams", "show my streams of income", "income by stream", "what are my sources of income?"]) {
+      expect(askS(q), q).toEqual({ text: "This year: Job $12,430.29, Content creation $250, Paycheck $50, and $823.87 with no label yet.", href: "/income", link: "See income" });
+    }
+    expect((answerQuestion("where does my income come from?", { ...withStreams, unlabelledIncome: { month: 0, year: 0 } }) as Answer).text).toBe("This year: Job $12,430.29, Content creation $250, Paycheck $50.");
+  });
+
+  it("leaves every other question about money in alone", () => {
+    // A stream called "Paycheck" doesn't take payday, the next paycheck or the month's income.
+    expect(askS("when's my next paycheck?").text).toMatch(/^Next payday/);
+    expect(askS("how much income this month?").text).toMatch(/has come in this month/);
+    expect(askS("how much did I make this month?").text).toMatch(/has come in this month/);
+    // A purchase, a goal or spending that shares a stream's words isn't about the stream.
+    const hrefOf = (q: string) => (answerQuestion(q, withStreams) as Answer | null)?.href ?? "";
+    for (const q of ["how much did I spend on content creation gear?", "can I afford a $300 camera for content creation?", "how much have I saved for content creation?"]) expect(hrefOf(q), q).not.toContain("/income");
+  });
+
+  it("a stream that shares its name with a bill, a goal or a category doesn't take their answers", () => {
+    const named = (name: string): Snapshot => ({ ...withStreams, streams: [...streams, { id: "s_555555555555", name, month: 0, year: 0, lastYear: 0, count: 0 }] });
+    // Netflix is a bill here: every one of these was the bill's answer before there were streams.
+    for (const q of ["netflix", "how much is netflix", "is netflix paid", "how much is my netflix"]) {
+      expect((answerQuestion(q, named("Netflix")) as Answer | null)?.text, q).toBe((answerQuestion(q, snap) as Answer | null)?.text);
+    }
+    const hrefOf = (q: string, name: string) => (answerQuestion(q, named(name)) as Answer | null)?.href ?? "";
+    for (const q of ["how much rent have I paid", "how much have I paid in rent", "rent", "how much is rent", "how much is my rent?"]) expect(hrefOf(q, "Rent"), q).not.toContain("/income");
+    for (const q of ["how much is the car", "how much have I paid for the car", "is the car paid"]) expect(hrefOf(q, "Car"), q).not.toContain("/income");
+    // Asked plainly about what it brought in, the stream still answers.
+    expect((answerQuestion("how much did I make from netflix?", named("Netflix")) as Answer).text).toBe("Nothing has come in from Netflix this year yet.");
+    expect((answerQuestion("how much has the car made me?", named("Car")) as Answer).href).toBe("/income?open=s_555555555555");
+    // And its bare name, when nothing else goes by it.
+    expect(askS("content creation").href).toBe("/income?open=s_222222222222");
+    expect(askS("tutoring").text).toBe("Nothing has come in from Tutoring this year yet.");
+  });
+
+  it("answers as before when there are no streams", () => {
+    expect(ask("where does my income come from?").text).toMatch(/has come in this month/);
+    expect(ask("how much did I make from content creation?").text).toMatch(/has come in this month/);
+  });
+});

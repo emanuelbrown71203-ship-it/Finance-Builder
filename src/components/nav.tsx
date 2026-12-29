@@ -8,7 +8,7 @@ import { cx } from "./ui";
 /*
  * How the app is laid out: five places, each one tap away in the bar along
  * the bottom of a phone. Spending switches between its two screens with tabs
- * under the title. Wealth's four screens (net worth, savings, investing, debt)
+ * under the title. Wealth's five screens (net worth, income, savings, investing, debt)
  * each stand on their own, as the owner prefers: on a phone, Wealth opens a
  * sheet to pick one; down the side of a wide screen they're listed separately.
  */
@@ -55,11 +55,12 @@ export const SECTIONS: Section[] = [
     key: "wealth",
     label: "Wealth",
     href: "/net-worth",
-    hint: "Net worth, savings goals, investing and debt",
+    hint: "Net worth, income, savings goals, investing and debt",
     icon: "wealth",
     color: "sec-worth",
     pages: [
       { href: "/net-worth", label: "Net worth", icon: "wealth", color: "sec-worth", hint: "Everything you own minus everything you owe" },
+      { href: "/income", label: "Income", icon: "income", color: "sec-activity", hint: "Where your money comes from, stream by stream" },
       { href: "/savings", label: "Savings", icon: "savings", color: "sec-savings", hint: "What you’ve put away, and your goals" },
       { href: "/investing", label: "Investing", icon: "investing", color: "sec-investing", hint: "Brokerage and retirement accounts together" },
       { href: "/debt", label: "Debt payoff", icon: "debt", color: "sec-bills", hint: "When you’ll be debt-free, and how to get there sooner" },

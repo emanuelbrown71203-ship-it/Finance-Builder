@@ -120,9 +120,41 @@ for it to be remembered and used whenever an app is built.
   everything else has had its turn, so a goal, a bill, a card, a store or a hello that shares the name keeps
   its own answer, and a plea after a purchase "no" is still held. The partner's look-only view can read
   events, never change them. Not in the Claude connector.
+- **Income streams are the owner's own names for where money comes from** ("Job", "Content creation": the bank
+  once filed a creator payout as "other", and it was announced as a refund). A deposit (money in only) can
+  carry one stream (`transactions.stream_id` → `income_streams`, the person's own, names unique ignoring case,
+  at most 30), set from the deposit's editor ("Income stream", with "+ New stream…") or in one tap from
+  "No stream yet" on the Income screen. **Putting a deposit in a stream files it as income** (category
+  `income`, locked); the label only shows and counts while the row is income, so moving it to another
+  category makes it quiet and Undo brings it back. "Do this for every deposit from <payer>" remembers the
+  payer (`income_stream_rules`, keyed by `merchantKey` of the bank's text, **money in only**: what's paid to
+  the same company is never touched, and a deposit the person filed elsewhere is left alone). **A payer only
+  files money into a bank account** (`payerCanFile`): never the person's own money (a round-up's savings side is
+  named after the store; a vault move) or money back (on a card, or what the bank calls a refund), though any one
+  of those can still be put in a stream by hand. The bank sync files new money in from a remembered payer the
+  same way, locked like the person's own label (`loadStreamRules`, after "returned payment", before any
+  remembered category), so one taken out of its stream stays out when it settles and stays income once its
+  stream is gone; a remembered category's bulk move skips deposits in a stream. "Stop adding <payer>" takes it
+  out of that one stream only. At most 200 remembered payers, and an Undo is no way past that. All of it in
+  `src/server/streams.ts` (`labelIncome`, `restoreLabels`, `loadIncome`, `loadStream`) and `src/lib/income.ts`.
+  Income is a screen in Wealth (`/income`, one stream at `/income?open=<id>` with Back): each stream this
+  month, this year and month by month, who pays it, and "Other money in" (not income: a refund). Labelling,
+  renaming and removing all have Undo (removing a stream leaves its deposits as income, and Undo puts the
+  stream, its labels and its payers back); every write checks the stream and the deposit are the person's own
+  (`ownStream`), and **an Undo never uses a stream id from the request**: a removed stream comes back under a
+  new id made on the server (`restoreStream`). Labelling is a win (`stream`). **The plan still projects only
+  the recognised paycheck**: a stream doesn't change what the month expects, only what has come in. The phone
+  note names the stream ("Content creation: money in") and **only says "Refund from …" when it looks like
+  one** (`looksLikeRefund`: back on a card, the bank's text says so, or at least that much was spent there in
+  the last 90 days); otherwise it's "Money in". Nickel answers "how much did I make from content creation?"
+  and "where does my income come from?" (`streamAnswer`), never for a question about spending, saving, a bill
+  or the next paycheck: early only for a question plainly about earning ("make", "earned", "paid me", "from
+  <stream>"), while the bare name waits until everything else has had its turn, so a stream called "Netflix" or
+  "Rent" never takes the bill's answer. The partner's look-only view can read income, never change it. Not in
+  the Claude connector.
 - **The app has five places** (`src/components/nav.tsx`): Home, Spending, Bills, Wealth, You. No "More"
-  menu. Spending switches Budget / Transactions / Events with tabs under the title. **Wealth's four screens (Net
-  worth, Savings, Investing, Debt payoff) each stand on their own**, with their own title and no tabs, as
+  menu. Spending switches Budget / Transactions / Events with tabs under the title. **Wealth's five screens (Net
+  worth, Income, Savings, Investing, Debt payoff) each stand on their own**, with their own title and no tabs, as
   the owner prefers: on a phone the Wealth button opens a sheet to pick one, and the side menu on a wide
   screen lists them separately. A new screen joins a place (as a tab, a screen in Wealth's sheet, or a
   row on You), and Home stays short.

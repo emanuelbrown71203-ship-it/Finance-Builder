@@ -85,10 +85,13 @@ export async function updateTransaction(
 
   // Move every other charge from the same merchant, remembering where each one was.
   const candidates = await ctx.db
-    .select({ id: transactions.id, name: transactions.name, category: transactions.category })
+    .select({ id: transactions.id, name: transactions.name, category: transactions.category, amount: transactions.amount, streamId: transactions.streamId })
     .from(transactions)
     .where(and(eq(transactions.userId, ctx.userId), ne(transactions.id, tx.id), ne(transactions.category, patch.category)));
-  const others = candidates.filter((t) => merchantKey(t.name) === key).map((t) => ({ id: t.id, category: t.category }));
+  // A deposit the person put in an income stream stays income: a company they pay can pay them too, and a
+  // category remembered for what's bought there says nothing about what it pays out.
+  const labelled = (t: (typeof candidates)[number]) => t.streamId !== null && t.amount > 0 && t.category === "income";
+  const others = candidates.filter((t) => merchantKey(t.name) === key && !labelled(t)).map((t) => ({ id: t.id, category: t.category }));
   for (let i = 0; i < others.length; i += 500) {
     await ctx.db
       .update(transactions)

@@ -161,5 +161,17 @@ export const MIGRATION_STATEMENTS: string[] = [
   "CREATE INDEX \"events_user_idx\" ON \"events\" USING btree (\"user_id\");",
   "ALTER TABLE \"transactions\" ADD CONSTRAINT \"transactions_event_id_events_id_fk\" FOREIGN KEY (\"event_id\") REFERENCES \"public\".\"events\"(\"id\") ON DELETE set null ON UPDATE no action;",
   "CREATE INDEX \"tx_event_idx\" ON \"transactions\" USING btree (\"event_id\");",
-  "CREATE UNIQUE INDEX \"events_user_name_idx\" ON \"events\" USING btree (\"user_id\",lower(\"name\"));"
+  "CREATE UNIQUE INDEX \"events_user_name_idx\" ON \"events\" USING btree (\"user_id\",lower(\"name\"));",
+  "CREATE TABLE \"income_stream_rules\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"user_id\" text NOT NULL,\n\t\"merchant_key\" text NOT NULL,\n\t\"stream_id\" text NOT NULL,\n\t\"created_at\" timestamp with time zone DEFAULT now() NOT NULL\n);",
+  "CREATE TABLE \"income_streams\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"user_id\" text NOT NULL,\n\t\"name\" text NOT NULL,\n\t\"created_at\" timestamp with time zone DEFAULT now() NOT NULL\n);",
+  "ALTER TABLE \"transactions\" ADD COLUMN \"stream_id\" text;",
+  "ALTER TABLE \"income_stream_rules\" ADD CONSTRAINT \"income_stream_rules_user_id_users_id_fk\" FOREIGN KEY (\"user_id\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;",
+  "ALTER TABLE \"income_stream_rules\" ADD CONSTRAINT \"income_stream_rules_stream_id_income_streams_id_fk\" FOREIGN KEY (\"stream_id\") REFERENCES \"public\".\"income_streams\"(\"id\") ON DELETE cascade ON UPDATE no action;",
+  "ALTER TABLE \"income_streams\" ADD CONSTRAINT \"income_streams_user_id_users_id_fk\" FOREIGN KEY (\"user_id\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;",
+  "CREATE UNIQUE INDEX \"income_stream_rules_user_merchant_idx\" ON \"income_stream_rules\" USING btree (\"user_id\",\"merchant_key\");",
+  "CREATE INDEX \"income_stream_rules_stream_idx\" ON \"income_stream_rules\" USING btree (\"stream_id\");",
+  "CREATE INDEX \"income_streams_user_idx\" ON \"income_streams\" USING btree (\"user_id\");",
+  "CREATE UNIQUE INDEX \"income_streams_user_name_idx\" ON \"income_streams\" USING btree (\"user_id\",lower(\"name\"));",
+  "ALTER TABLE \"transactions\" ADD CONSTRAINT \"transactions_stream_id_income_streams_id_fk\" FOREIGN KEY (\"stream_id\") REFERENCES \"public\".\"income_streams\"(\"id\") ON DELETE set null ON UPDATE no action;",
+  "CREATE INDEX \"tx_stream_idx\" ON \"transactions\" USING btree (\"stream_id\");"
 ];

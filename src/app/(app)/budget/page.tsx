@@ -224,6 +224,10 @@ function PaychecksDialog({ data, open, onClose }: { data: BudgetPayload; open: b
         ))}
       </ul>
       {open && <OtherMoneyIn data={data} />}
+      <Link href="/income" onClick={onClose} className="mt-4 flex min-h-11 items-center justify-between gap-3 border-t border-line-soft pt-3 font-bold text-accent-text">
+        See income by stream
+        <ChevronRight size={16} aria-hidden />
+      </Link>
     </Dialog>
   );
 }
@@ -244,7 +248,7 @@ function OtherMoneyIn({ data }: { data: BudgetPayload }) {
         <h3 className="font-bold">Other money in</h3>
         <span className="tabular font-bold">{dollarsExact(others.reduce((sum, t) => sum + t.amount, 0))}</span>
       </div>
-      <p className="mb-2 mt-1 text-small text-ink-2">Counted as money in, but not a paycheck: a refund, interest, money someone sent you. If one is really your own money moving between accounts, tap it and file it under Transfers, and it stops counting.</p>
+      <p className="mb-2 mt-1 text-small text-ink-2">Counted as money in, but not a paycheck: a refund, interest, money someone sent you. Tap one to say which income stream it’s from. If it’s really your own money moving between accounts, file it under Transfers, and it stops counting.</p>
       <TxList transactions={others} today={data.today} grouped={false} />
     </section>
   );

@@ -5,6 +5,7 @@ import { addDays, weekday } from "@/lib/dates";
 import { thinkAbout, type Mood, type Tip } from "@/lib/nickel/brain";
 import type { Ctx } from "./auth";
 import { loadEvents } from "./events";
+import { loadIncome } from "./streams";
 import { countUnclear } from "./names";
 import { answerQuestion, type Answer, type LastVerdict, type Snapshot } from "@/lib/nickel/answers";
 import { monthOf } from "@/lib/dates";
@@ -91,7 +92,7 @@ export async function getNickel(ctx: Ctx): Promise<NickelPayload> {
 export async function askNickel(ctx: Ctx, question: string, last: LastVerdict | null = null): Promise<Answer | null> {
   const q = question.slice(0, 300);
   const month = monthOf(ctx.today);
-  const [overview, recurring, budget, goals, accounts, costs, events] = await Promise.all([getOverview(ctx), getRecurring(ctx), getBudget(ctx, month), getGoals(ctx), getAccounts(ctx), feesAndInterest(ctx), loadEvents(ctx)]);
+  const [overview, recurring, budget, goals, accounts, costs, events, income] = await Promise.all([getOverview(ctx), getRecurring(ctx), getBudget(ctx, month), getGoals(ctx), getAccounts(ctx), feesAndInterest(ctx), loadEvents(ctx), loadIncome(ctx)]);
   const latest = overview.recent[0] ?? null;
   const all = [...accounts.institutions.flatMap((i) => i.accounts), ...accounts.manual];
   const debts = all.filter((a) => a.balance < 0 && a.aprPercent !== null).sort((a, b) => (b.aprPercent ?? 0) - (a.aprPercent ?? 0));
@@ -152,6 +153,8 @@ export async function askNickel(ctx: Ctx, question: string, last: LastVerdict | 
     extras: recurring.series.filter((s) => s.kind === "subscription" && s.active).map((s) => ({ name: s.name, monthly: s.monthly })),
     costs,
     events,
+    streams: income.streams.map(({ id, name, month: thisMonth, year, lastYear, count }) => ({ id, name, month: thisMonth, year, lastYear, count })),
+    unlabelledIncome: { month: income.unlabelled.month, year: income.unlabelled.year },
   };
   const answer = answerQuestion(q, snapshot, last);
   if (!answer || !("merchant" in answer)) return answer;

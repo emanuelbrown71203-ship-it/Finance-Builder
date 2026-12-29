@@ -166,7 +166,7 @@ export const INTRO = "Hi, I’m Nickel! I sniff through your numbers and tell yo
 /* ---------- celebrating small money tasks ---------- */
 
 /** Small money chores Nickel cheers for. */
-export type TaskKind = "rename" | "category" | "note" | "bill" | "cancelled" | "goal" | "deposit" | "milestone" | "budget" | "plan" | "tag" | "done";
+export type TaskKind = "rename" | "category" | "note" | "bill" | "cancelled" | "goal" | "deposit" | "milestone" | "budget" | "plan" | "tag" | "stream" | "done";
 
 export type TaskDetail = { name?: string; amount?: number; percent?: number };
 
@@ -182,6 +182,7 @@ const CHEERS: Record<TaskKind, ((d: TaskDetail) => string)[]> = {
   budget: [(d) => `A limit for ${d.name ?? "that"}! I’ll keep an eye on it.`, () => "Budget set. *salutes with a paw*"],
   plan: [() => "Plan updated! *proud beeps*", () => "The debt plan just got smarter. Nice!"],
   tag: [(d) => `Tagged for ${d.name ?? "the event"}! I’ll keep the tally.`, (d) => `${d.name ?? "That event"} just got a little clearer. *sniff sniff*`, () => "Labelled! Now we’ll know what it really cost."],
+  stream: [(d) => `${d.name ?? "That stream"} it is! I’ll keep count of what it brings in.`, (d) => `Filed under ${d.name ?? "its stream"}. *proud beeps*`, () => "Now we know where that money came from!"],
   done: [() => "*happy hop*", () => "On it, done it!"],
 };
 

@@ -169,6 +169,13 @@
       "when": 1797348161381,
       "tag": "0023_volatile_black_bird",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798511455491,
+      "tag": "0024_parched_champions",
+      "breakpoints": true
     }
   ]
 }

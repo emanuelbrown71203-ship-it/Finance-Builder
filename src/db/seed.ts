@@ -1,8 +1,9 @@
 import { eq } from "drizzle-orm";
 import { DEMO_USER_ID } from "@/lib/config";
 import { addDays, addMonths, dayOfMonth, daysInMonth, diffDays, monthEnd, monthOf, monthStart, weekday, type ISODate } from "@/lib/dates";
+import { merchantKey } from "@/lib/finance/recurring";
 import type { DB } from "./index";
-import { accounts, balanceSnapshots, budgets, events, goalDeposits, goals, holdings, items, payRates, paySetup, playerWins, transactions, users, workHours } from "./schema";
+import { accounts, balanceSnapshots, budgets, events, goalDeposits, goals, holdings, incomeStreamRules, incomeStreams, items, payRates, paySetup, playerWins, transactions, users, workHours } from "./schema";
 
 /**
  * Sample household for demo mode: about 13 months of believable history
@@ -280,6 +281,19 @@ export async function seedDemo(db: DB, today: ISODate, now: Date = new Date()): 
     if (trip) t.eventId = trip.id;
   }
   await db.insert(events).values(trips.map((t) => ({ id: t.id, userId: DEMO_USER_ID, name: t.name })));
+
+  // Two made-up streams of income, so the Income screen has something to show: the job and the side payouts,
+  // each remembered for its payer. Interest is left without a label, as it is for someone just starting.
+  const streams = [
+    { id: "s_de0000000001", name: "Studio job", payer: "Halden Studio Payroll" },
+    { id: "s_de0000000002", name: "Side gigs", payer: "Stripe Payout" },
+  ];
+  for (const t of txs) {
+    const stream = t.amount > 0 && t.category === "income" ? streams.find((s) => s.payer === t.name) : undefined;
+    if (stream) t.streamId = stream.id;
+  }
+  await db.insert(incomeStreams).values(streams.map((s) => ({ id: s.id, userId: DEMO_USER_ID, name: s.name })));
+  await db.insert(incomeStreamRules).values(streams.map((s) => ({ id: `demo-payer-${s.id}`, userId: DEMO_USER_ID, merchantKey: merchantKey(s.payer), streamId: s.id })));
   for (let i = 0; i < txs.length; i += 400) await db.insert(transactions).values(txs.slice(i, i + 400));
   for (let i = 0; i < snapshots.length; i += 800) await db.insert(balanceSnapshots).values(snapshots.slice(i, i + 800));
 

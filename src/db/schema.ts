@@ -116,6 +116,39 @@ export const events = pgTable(
   (t) => [index("events_user_idx").on(t.userId), uniqueIndex("events_user_name_idx").on(t.userId, sql`lower(${t.name})`)],
 );
 
+/**
+ * A stream of income the owner names ("Job", "Content creation"), to see what each one brings in.
+ * A deposit carries at most one (`transactions.stream_id`), and only counts in it while it's filed as income.
+ */
+export const incomeStreams = pgTable(
+  "income_streams",
+  {
+    /** "s_" and random letters. */
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    createdAt: createdAt(),
+  },
+  // One stream per name for each person, whatever the capitals: the database holds the line when two arrive at once.
+  (t) => [index("income_streams_user_idx").on(t.userId), uniqueIndex("income_streams_user_name_idx").on(t.userId, sql`lower(${t.name})`)],
+);
+
+/**
+ * A payer the owner said belongs to a stream ("vidco" is Content creation): money in from them arrives
+ * labelled, and filed as income. Keyed like remembered categories (see merchantKey), but for money in only.
+ */
+export const incomeStreamRules = pgTable(
+  "income_stream_rules",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    merchantKey: text("merchant_key").notNull(),
+    streamId: text("stream_id").notNull().references(() => incomeStreams.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("income_stream_rules_user_merchant_idx").on(t.userId, t.merchantKey), index("income_stream_rules_stream_idx").on(t.streamId)],
+);
+
 export const transactions = pgTable(
   "transactions",
   {
@@ -138,6 +171,8 @@ export const transactions = pgTable(
     customName: text("custom_name"),
     /** The event this purchase was for, if the owner tagged it. Removing the event only clears the tag. */
     eventId: text("event_id").references(() => events.id, { onDelete: "set null" }),
+    /** The stream of income this deposit belongs to, if the owner labelled it. Removing the stream only clears the label. */
+    streamId: text("stream_id").references(() => incomeStreams.id, { onDelete: "set null" }),
     /** When this row first reached us. Drives the live feed ordering. */
     createdAt: createdAt(),
   },
@@ -146,6 +181,7 @@ export const transactions = pgTable(
     index("tx_user_created_idx").on(t.userId, t.createdAt),
     index("tx_account_idx").on(t.accountId),
     index("tx_event_idx").on(t.eventId),
+    index("tx_stream_idx").on(t.streamId),
   ],
 );
 

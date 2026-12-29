@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
-import { accounts, events, transactions } from "@/db/schema";
+import { accounts, events, incomeStreams, transactions } from "@/db/schema";
 import { cleanName } from "@/lib/finance/names";
 import { WINS } from "@/lib/game/progress";
 import type { EventDetail, EventView } from "@/lib/types";
@@ -8,7 +8,7 @@ import type { Ctx } from "./auth";
 import { takeBack, win } from "./game";
 import { HttpError } from "./http";
 import { loadNamer } from "./names";
-import { eventJoin, txColumns, txView } from "./queries";
+import { eventJoin, streamJoin, txColumns, txView } from "./queries";
 
 /*
  * Events and holidays ("DreamCon", "Christmas") the owner tags purchases with, to see later what each
@@ -88,6 +88,7 @@ export async function loadEvent(ctx: Ctx, id: string): Promise<EventDetail> {
       .from(transactions)
       .innerJoin(accounts, eq(accounts.id, transactions.accountId))
       .leftJoin(events, eventJoin)
+      .leftJoin(incomeStreams, streamJoin)
       .where(mine)
       .orderBy(desc(transactions.date), desc(transactions.createdAt), desc(transactions.id))
       .limit(MAX_LISTED),

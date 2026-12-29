@@ -2,7 +2,7 @@ import { createDecipheriv, createECDH, createHmac } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getDb, type DB } from "@/db";
-import { accounts, goals as goalsTable, invites, notificationsSent, pushRemoved, pushSubscriptions, recurringOverrides, sessions, shares, transactions, userSettings, users } from "@/db/schema";
+import { accounts, goals as goalsTable, incomeStreams, invites, notificationsSent, pushRemoved, pushSubscriptions, recurringOverrides, sessions, shares, transactions, userSettings, users } from "@/db/schema";
 import { seedDemo } from "@/db/seed";
 import { DEMO_USER_ID, SESSION_COOKIE } from "@/lib/config";
 import { billPaidNote, billsDueNote, budgetNote, lowBalanceNote, moneyInNote, noSpendStartNote, reviewNote, whenDue } from "@/lib/notifications";
@@ -53,6 +53,12 @@ describe("notification wording", () => {
     expect(moneyInNote({ txId: "t", kind: "refund", name: "Target", amount: 2500, accountName: "Quicksilver" })).toMatchObject({ title: "Refund from Target", body: "$25.00 back on Quicksilver." });
     expect(moneyInNote({ txId: "t", kind: "paycheck", name: "Team Members", amount: 98812, accountName: "SoFi Checking" }, false).body).toBe("Into SoFi Checking.");
     expect(moneyInNote({ txId: "t", kind: "deposit", name: "Cash App", amount: 75000, accountName: "SoFi Checking" }, false).body).toBe("From Cash App into SoFi Checking.");
+    // A deposit in one of the person's income streams says which, and opens that stream.
+    const videos = { id: "s_111111111111", name: "Content creation" };
+    expect(moneyInNote({ txId: "t", kind: "deposit", name: "Vidco", amount: 10058, accountName: "SoFi Checking", stream: videos })).toMatchObject({ ref: "in:t", title: "Content creation: money in", body: "$100.58 from Vidco into SoFi Checking.", url: "/income?open=s_111111111111" });
+    expect(moneyInNote({ txId: "t", kind: "deposit", name: "Vidco", amount: 10058, accountName: "SoFi Checking", stream: videos }, false)).toMatchObject({ title: "Content creation: money in", body: "From Vidco into SoFi Checking." });
+    // A paycheck is still a paycheck, whatever stream it's in.
+    expect(moneyInNote({ txId: "t", kind: "paycheck", name: "Team Members", amount: 98812, accountName: "SoFi Checking", stream: { id: "s_222222222222", name: "Job" } })).toMatchObject({ title: "Paycheck arrived", body: "$988.12 into SoFi Checking.", url: "/transactions" });
 
     expect(billsDueNote({ tomorrow: "2026-11-21", bills: [] })).toBeNull();
     const rent = { key: "out:the foundry", name: "Rent", amount: -75000, share: 0.5 };
@@ -391,6 +397,40 @@ describe("phone notifications", () => {
     await afterSync(db, DEMO_USER_ID, new Date("2026-11-23T14:00:00Z"), push.fetchImpl);
     await afterSync(db, DEMO_USER_ID, new Date("2026-11-23T16:00:00Z"), push.fetchImpl);
     expect(push.sent.map((x) => p.read(x.body).title).filter((t) => t === "Your weekly review is ready")).toHaveLength(1);
+    await clear();
+  });
+
+  it("only calls money in a refund when it has a reason to, and names the income stream it's in", async () => {
+    const p = phone(1);
+    await addDevice(me, p, "iPhone");
+    await setNotifySettings(me, { moneyIn: true });
+    const own = await db.select().from(accounts).where(eq(accounts.userId, DEMO_USER_ID));
+    const checking = own.find((a) => a.subtype === "checking")!;
+    await db.insert(incomeStreams).values({ id: "s_a0a0a0a0a0a0", userId: DEMO_USER_ID, name: "Videos" });
+    const row = (id: string, date: string, amount: number, name: string, category: string, extra: object = {}) => ({ id, userId: DEMO_USER_ID, accountId: checking.id, plaidTransactionId: `test-${id}`, date, name, rawName: name, amount, category, ...extra });
+    await db.insert(transactions).values([
+      // A payout from a company the person also pays a small subscription to, filed by the bank as "other".
+      row("rf-sub", "2026-11-05", -1399, "VIDCO", "entertainment"),
+      row("rf-payout", "2026-11-19", 10058, "VIDCO", "other"),
+      // Money back from a shop where more than that was spent this month.
+      row("rf-bought", "2026-11-10", -31200, "PARTS BARN", "shopping"),
+      row("rf-back", "2026-11-19", 3745, "PARTS BARN", "shopping"),
+      // The bank says it's a return, though nothing was bought there lately.
+      row("rf-says", "2026-11-19", 1200, "GARDEN SHED (RETURN)", "shopping"),
+      // A deposit the person put in a stream.
+      row("rf-stream", "2026-11-19", 5000, "CLIPCO", "income", { streamId: "s_a0a0a0a0a0a0", categoryLocked: true }),
+    ]);
+    const push = service();
+    await afterSync(db, DEMO_USER_ID, new Date("2026-11-19T20:00:00Z"), push.fetchImpl);
+    const notes = push.sent.map((x) => p.read(x.body));
+    const about = (text: string) => notes.find((n) => n.body.includes(text))!;
+    expect(about("$100.58")).toMatchObject({ title: "Money in", url: "/transactions" });
+    expect(about("$100.58").body).toMatch(/^\$100\.58 from Vidco into /);
+    expect(about("$37.45").title).toBe("Refund from Parts Barn");
+    expect(about("$12.00").title).toMatch(/^Refund from Garden Shed/);
+    expect(about("$50.00")).toMatchObject({ title: "Videos: money in", url: "/income?open=s_a0a0a0a0a0a0" });
+    await db.delete(transactions).where(inArray(transactions.id, ["rf-sub", "rf-payout", "rf-bought", "rf-back", "rf-says", "rf-stream"]));
+    await db.delete(incomeStreams).where(eq(incomeStreams.id, "s_a0a0a0a0a0a0"));
     await clear();
   });
 
