@@ -3,6 +3,7 @@
 import { nickelReact } from "./nickel/store";
 import { ArrowDown, Check, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { atTop } from "./screen-scroll";
 import { toast } from "./ui";
 import { refreshAll, send } from "./use-api";
 
@@ -98,7 +99,7 @@ export function PullToRefresh({ onRefresh = refreshApp }: { onRefresh?: () => Pr
 
     const begin = (e: TouchEvent) => {
       start = null;
-      if (busy || e.touches.length !== 1 || window.scrollY > 0) return;
+      if (busy || e.touches.length !== 1 || !atTop()) return;
       if (e.target instanceof Element && e.target.closest(NOT_A_PULL)) return;
       if (document.querySelector("dialog[open]")) return;
       start = { x: e.touches[0].clientX, y: e.touches[0].clientY };
@@ -108,7 +109,7 @@ export function PullToRefresh({ onRefresh = refreshApp }: { onRefresh?: () => Pr
       const dy = e.touches[0].clientY - start.y;
       const dx = e.touches[0].clientX - start.x;
       // A sideways swipe or a scroll down the page is not a pull.
-      if (dy < -8 || (Math.abs(dx) > 24 && Math.abs(dx) > dy) || window.scrollY > 0) {
+      if (dy < -8 || (Math.abs(dx) > 24 && Math.abs(dx) > dy) || !atTop()) {
         start = null;
         if (shown) show(0);
         return;

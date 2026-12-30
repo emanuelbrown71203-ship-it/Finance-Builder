@@ -6,6 +6,7 @@ import { AppleCardSheet } from "@/components/apple-card";
 import { LinkBankButton } from "@/components/link-bank";
 import { Button, Dialog, EmptyState, ErrorNote, PageHeader, Sheet, SheetHeader, Skeleton, Tag } from "@/components/ui";
 import { send, useApi, useNow } from "@/components/use-api";
+import { replaceInPlace } from "@/components/screen-scroll";
 import { dollars } from "@/lib/money";
 import { ACCOUNT_TYPE_LABEL, type AccountsPayload, type LinkedInstitution, type Me } from "@/lib/types";
 
@@ -97,7 +98,7 @@ function Accounts() {
   const params = useSearchParams();
   const router = useRouter();
   const add = params.get("add");
-  const onAdding = useCallback(() => router.replace("/accounts", { scroll: false }), [router]);
+  const onAdding = useCallback(() => replaceInPlace(router, "/accounts"), [router]);
 
   if (error && !data) return <ErrorNote message={error.message} onRetry={() => mutate()} />;
   if (!data) {

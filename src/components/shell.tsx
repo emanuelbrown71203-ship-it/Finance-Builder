@@ -2,8 +2,8 @@
 
 import { RefreshCw } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { APP_NAME } from "@/lib/config";
 import { diffDays } from "@/lib/dates";
 import type { Me, Overview } from "@/lib/types";
@@ -19,6 +19,7 @@ import { PixelIcon, type PixelName } from "./pixel-icons";
 import { PushKeeper } from "./push";
 import { ReauthHost } from "./reauth";
 import { PullToRefresh, syncNow } from "./pull-to-refresh";
+import { SCREEN_ID, addressOf, arrivedInPlace, focusScreen, keepPageStill, toTop } from "./screen-scroll";
 import { ConfirmHost, Dialog, IconButton, Tag, Toaster, cx } from "./ui";
 import { useApi, useNow } from "./use-api";
 import { setCustomCategories } from "@/lib/categories";
@@ -90,6 +91,105 @@ function IconTile({ icon, active }: { icon: PixelName; active?: boolean }) {
   );
 }
 
+/**
+ * Puts a screen back where it was, and again as it fills in (its numbers can arrive a moment after the
+ * screen does), until it is there, the person takes over (a touch, a click, the wheel, a key), or a few
+ * seconds pass. Returns how to give up.
+ */
+function settleAt(el: HTMLElement, want: number): () => void {
+  el.scrollTop = want;
+  if (el.scrollTop >= want - 1) return () => {};
+  const filling = new ResizeObserver(() => {
+    el.scrollTop = want;
+    if (el.scrollTop >= want - 1) stop();
+  });
+  const stop = () => {
+    filling.disconnect();
+    window.clearTimeout(timer);
+    el.removeEventListener("touchstart", stop);
+    el.removeEventListener("pointerdown", stop);
+    el.removeEventListener("wheel", stop);
+    window.removeEventListener("keydown", stop);
+  };
+  const timer = window.setTimeout(stop, 3000);
+  const main = el.querySelector("main");
+  if (main) filling.observe(main);
+  el.addEventListener("touchstart", stop, { passive: true });
+  el.addEventListener("pointerdown", stop, { passive: true });
+  el.addEventListener("wheel", stop, { passive: true });
+  window.addEventListener("keydown", stop);
+  return stop;
+}
+
+/**
+ * Where each screen starts. A browser remembers places only for a page that scrolls, and on a phone the
+ * screen scrolls inside the shell (screen-scroll.ts), so the shell decides:
+ *
+ * - a new screen starts at its top;
+ * - going back (the Back gesture, or forward again) returns a screen to where it was;
+ * - a pop-up that changes the address under a list leaves the list where it is (`replaceInPlace`);
+ * - a link to one part of a screen ("/settings#notifications") is left to scroll to that part.
+ *
+ * The framework also brings a new screen into view as it's drawn, which can't be relied on in here. This
+ * has the last word only because it is drawn after the screen: keep it below `#screen` in the shell.
+ * It also keeps the page itself still and hands the keyboard to the screen (see screen-scroll.ts).
+ */
+function ScreenMemory() {
+  const pathname = usePathname();
+  const search = useSearchParams().toString();
+  const places = useRef(new Map<string, number>());
+  const here = useRef("");
+  const backTo = useRef<string | null>(null);
+
+  useEffect(() => {
+    const el = document.getElementById(SCREEN_ID);
+    if (!el) return;
+    const keep = () => places.current.set(here.current, el.scrollTop);
+    const back = () => {
+      backTo.current = addressOf(window.location.href);
+    };
+    el.addEventListener("scroll", keep, { passive: true });
+    window.addEventListener("popstate", back);
+    const letGo = keepPageStill();
+    focusScreen();
+    return () => {
+      el.removeEventListener("scroll", keep);
+      window.removeEventListener("popstate", back);
+      letGo();
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const address = `${pathname}?${search}`;
+    const arriving = here.current !== "";
+    // A step back is usually redrawn while the browser is still announcing it, before the listener above
+    // has heard (the framework's listener comes first); when the screen takes longer, the listener has.
+    const wentBack = window.event?.type === "popstate" || backTo.current === address;
+    here.current = address;
+    backTo.current = null;
+    const el = document.getElementById(SCREEN_ID);
+    if (!el || !arriving) return;
+    if (wentBack) {
+      focusScreen();
+      return settleAt(el, places.current.get(address) ?? 0);
+    }
+    if (arrivedInPlace(address)) {
+      // The list didn't move, so this address is at the same place: going back to it (from a link in the
+      // pop-up, say) has to find it there.
+      places.current.set(address, el.scrollTop);
+      return;
+    }
+    focusScreen();
+    if (window.location.hash) return;
+    // Written down as well as done: with the last screen already at its top nothing scrolls, and an
+    // older visit's place would be left behind for the next step back.
+    places.current.set(address, 0);
+    el.scrollTop = 0;
+  }, [pathname, search]);
+
+  return null;
+}
+
 export function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { data: me } = useApi<Me>("/api/me");
@@ -105,7 +205,9 @@ export function Shell({ children }: { children: ReactNode }) {
   const wealth = SECTIONS.find((s) => s.key === "wealth")!;
 
   return (
-    <div className="mx-auto flex min-h-dvh w-full max-w-[1320px]">
+    // Phones and upright tablets: the shell fills the display and never moves; the screen scrolls inside it
+    // and the bar sits outside what scrolls (see screen-scroll.ts). Wide screens: the page scrolls as usual.
+    <div className="app-shell mx-auto flex w-full max-w-[1320px] max-lg:fixed max-lg:inset-0 lg:min-h-dvh">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-control focus:bg-sheet focus:px-4 focus:py-2">
         Skip to content
       </a>
@@ -144,7 +246,7 @@ export function Shell({ children }: { children: ReactNode }) {
         {me && <p className="truncate px-2.5 text-small text-ink-3">{me.viewing ? `Looking at ${me.viewing.name}’s Passbook` : `Signed in as ${me.user.name}`}</p>}
       </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div id={SCREEN_ID} tabIndex={-1} className="screen flex min-w-0 flex-1 flex-col">
         <div className="hidden h-16 items-center justify-between gap-3 px-8 lg:flex">
           <div>{me?.demo && <Tag tone="canary">Sample data. Link a bank to see your own.</Tag>}</div>
           <LiveStatus />
@@ -157,7 +259,7 @@ export function Shell({ children }: { children: ReactNode }) {
       </div>
 
       {/* Phones and upright tablets: all five places along the bottom. Wealth opens a sheet of its five screens. */}
-      <nav aria-label="Main" className="tab-bar fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 gap-1 bg-sheet/95 px-2 pb-[max(6px,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-xl lg:hidden">
+      <nav aria-label="Main" className="tab-bar absolute inset-x-0 bottom-0 z-40 grid grid-cols-5 gap-1 bg-sheet/95 px-2 pb-[max(6px,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-xl lg:hidden">
         {SECTIONS.map((section) => {
           const active = current.key === section.key;
           const Icon = section.icon;
@@ -180,6 +282,10 @@ export function Shell({ children }: { children: ReactNode }) {
             <Link
               key={section.key}
               href={section.href}
+              // The place you're already on: back to its top (an iPhone's tap on the clock only reaches a page that scrolls).
+              onClick={() => {
+                if (addressOf(window.location.href) === addressOf(section.href)) toTop();
+              }}
               aria-current={active ? "page" : undefined}
               aria-label={section.key === "you" && level ? `You, level ${level}` : undefined}
               className={cx(section.color, "relative flex min-h-14 flex-col items-center justify-center gap-1 rounded-[10px] border-2 text-[11px] font-bold transition-transform active:scale-95", active ? "tab-on" : "border-transparent text-ink-3")}
@@ -215,6 +321,10 @@ export function Shell({ children }: { children: ReactNode }) {
         </ul>
       </Dialog>
 
+      {/* After the screen, so it has the last word on where the screen starts. */}
+      <Suspense>
+        <ScreenMemory />
+      </Suspense>
       <PullToRefresh />
       <Celebrations />
       <GameWatcher />

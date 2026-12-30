@@ -419,6 +419,43 @@ body {
 .tab-bar {
   border-top: var(--edge-w) solid var(--edge);
 }
+
+/*
+ * Phones and upright tablets: the app's page never scrolls or bounces. The shell fills the display
+ * (shell.tsx), the screen scrolls inside it and the bottom bar sits outside what scrolls, so a swipe has
+ * nothing to drag the bar along with. (An iPhone moves whatever is pinned to a page that moves.)
+ * Same width as Tailwind's `max-lg`, where the bar shows.
+ */
+@media (width < 64rem) {
+  /* Both of them, both ways: a swipe that starts off the screen (on a pop-up, a message, Nickel) has no
+     page to move or bounce either. */
+  html:has(.app-shell),
+  html:has(.app-shell) body {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+  .screen {
+    overflow: hidden auto;
+    /* No bounce, and a swipe that reaches either end is never handed on to the page behind. */
+    overscroll-behavior: none;
+  }
+  /* The screen holds the focus so keys scroll it (focusScreen): no ring around the whole display. */
+  .screen:focus,
+  .screen:focus-visible {
+    outline: none;
+  }
+  /* A screen shorter than the display still scrolls by a pixel, so every swipe on it belongs to the
+     screen and none falls through to the page. As tall as what's in it otherwise (never squeezed: the
+     space kept clear for the bar comes after the last thing on the screen). */
+  .screen > main {
+    flex: 1 0 auto;
+    min-height: calc(100% + 1px);
+  }
+  /* A swipe that starts on the bar moves nothing. */
+  .tab-bar {
+    touch-action: none;
+  }
+}
 .glow-figure-soft {
   text-shadow: var(--glow-soft);
 }

@@ -13,6 +13,7 @@ import { formatShort } from "@/lib/dates";
 import { dollars } from "@/lib/money";
 import type { NickelPayload } from "@/server/nickel";
 import { Dialog, Input, cx, toast } from "../ui";
+import { onScreenScroll, scrolledBy } from "../screen-scroll";
 import { getJson, send, useApi, useNow } from "../use-api";
 import { canListen, hush, listen, prime, speak, yesOrNo } from "./voice";
 import { RoboDog, type Eyes, type Mouth } from "./robo-dog";
@@ -253,10 +254,10 @@ export function Nickel() {
       if (e.type === "pointerdown") wake();
       else lastActive.current = Date.now();
     };
-    let lastY = window.scrollY;
+    let lastY = scrolledBy();
     const onScroll = () => {
-      const dy = window.scrollY - lastY;
-      lastY = window.scrollY;
+      const dy = scrolledBy() - lastY;
+      lastY = scrolledBy();
       const y = dy > 0 ? 2 : -2;
       setGaze((g) => (g.x === 0 && g.y === y ? g : { x: 0, y }));
       window.clearTimeout(reset);
@@ -265,11 +266,11 @@ export function Nickel() {
     };
     window.addEventListener("pointermove", onPointer, { passive: true });
     window.addEventListener("pointerdown", onPointer, { passive: true });
-    window.addEventListener("scroll", onScroll, { passive: true });
+    const stopScroll = onScreenScroll(onScroll);
     return () => {
       window.removeEventListener("pointermove", onPointer);
       window.removeEventListener("pointerdown", onPointer);
-      window.removeEventListener("scroll", onScroll);
+      stopScroll();
       window.clearTimeout(reset);
     };
   }, [visible, wake]);
@@ -428,10 +429,10 @@ export function Nickel() {
       homeTimer.current = window.setTimeout(() => trot(null), 250);
     };
     window.addEventListener("pointerdown", outOfTheWay, { passive: true });
-    window.addEventListener("scroll", outOfTheWay, { passive: true });
+    const stopScroll = onScreenScroll(outOfTheWay);
     return () => {
       window.removeEventListener("pointerdown", outOfTheWay);
-      window.removeEventListener("scroll", outOfTheWay);
+      stopScroll();
       window.clearTimeout(homeTimer.current);
     };
   }, [visible, bounds, trot]);

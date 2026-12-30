@@ -13,6 +13,7 @@ import { BankSays, RenameForm } from "@/components/names";
 import { Button, Dialog, EmptyState, ErrorNote, Fold, Input, PageHeader, Segmented, Sheet, SheetHeader, Skeleton, Tag, cx, toast } from "@/components/ui";
 import { send, useApi } from "@/components/use-api";
 import { nickelReact } from "@/components/nickel/store";
+import { replaceInPlace } from "@/components/screen-scroll";
 import { addMonthsToMonth, diffDays, formatDistance, formatMedium, formatShort, monthName, monthOf } from "@/lib/dates";
 import { FREQUENCY_LABEL } from "@/lib/finance/recurring";
 import type { CancelHelp } from "@/lib/finance/subscriptions";
@@ -436,7 +437,7 @@ function Bills() {
   const params = useSearchParams();
   const router = useRouter();
   const openKey = params.get("open");
-  const setOpenKey = (key: string | null) => router.replace(key ? `/bills?open=${encodeURIComponent(key)}` : "/bills", { scroll: false });
+  const setOpenKey = (key: string | null) => replaceInPlace(router, key ? `/bills?open=${encodeURIComponent(key)}` : "/bills");
   // Arriving from "Needs a look" about a possible new subscription: bring it into view once it's loaded.
   const loaded = data !== undefined;
   const flagged = params.get("possible");

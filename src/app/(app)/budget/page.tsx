@@ -18,6 +18,7 @@ import { GoalDialog, type GoalSheet } from "@/components/goals";
 import { HoursSection, sureLine } from "@/components/hours";
 import { addMonthsToMonth, dayOfMonth, formatShort, monthEnd, monthName, monthOf } from "@/lib/dates";
 import { MonthBar, MonthLedger, type MonthFigures } from "@/components/month-money";
+import { replaceInPlace } from "@/components/screen-scroll";
 import { seriesKeyFor } from "@/lib/finance/recurring";
 import { sharePercent, type SavingTodo } from "@/lib/finance/savings";
 import { WINS } from "@/lib/game/progress";
@@ -909,13 +910,13 @@ function Budget() {
   const [adding, setAdding] = useState<string | null>(null);
   const open = (cat: string | null) => {
     setAdding(null);
-    router.replace(cat ? `/budget?category=${cat}` : "/budget", { scroll: false });
+    replaceInPlace(router, cat ? `/budget?category=${cat}` : "/budget");
   };
   // A savings to-do opens from its row, or from Home's "Put $X toward…" (`?save=<goal>|<date>`).
   const savingKey = params.get("save");
   // The weekly review's "Put in last week's hours" opens the Paychecks sheet (`?hours=1`).
   const hoursLink = params.get("hours") === "1";
-  const openSaving = (t: SavingTodo | null) => router.replace(t ? `/budget?save=${encodeURIComponent(`${t.goalId}|${t.date}`)}` : "/budget", { scroll: false });
+  const openSaving = (t: SavingTodo | null) => replaceInPlace(router, t ? `/budget?save=${encodeURIComponent(`${t.goalId}|${t.date}`)}` : "/budget");
 
   const header = (
     <>
@@ -1042,7 +1043,7 @@ function Budget() {
                         size="sm"
                         onClick={() => {
                           setAdding(c.key);
-                          router.replace(`/budget?category=${c.key}`, { scroll: false });
+                          replaceInPlace(router, `/budget?category=${c.key}`);
                         }}
                       >
                         {c.label}
@@ -1084,7 +1085,7 @@ function Budget() {
         open={paychecksOpen || (hoursLink && data.isCurrent)}
         onClose={() => {
           setPaychecksOpen(false);
-          if (hoursLink) router.replace("/budget", { scroll: false });
+          if (hoursLink) replaceInPlace(router, "/budget");
         }}
       />
       <SavingsDialog

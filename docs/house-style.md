@@ -32,6 +32,15 @@ If a rule here and an app's own existing look disagree, the app's existing look 
 - **Phone and upright tablet: a bar along the bottom with every place in it, at most five.** No "More"
   menu: when an app grows, group its screens into places instead of hiding them. Icon above a short
   label. The active one is tinted with its section's colour. A count badge when something is waiting.
+- **The bottom bar stays put.** It never rides up or bounces with a swipe (the owner's words: "every time
+  I swipe up, my bottom bar goes with it… fix that so it stays at the bottom"). An iPhone drags anything
+  pinned to a page that moves, so on a phone **the page itself never scrolls**: the shell fills the
+  display, the screen scrolls in an area inside it, and the bar is part of the shell, outside what
+  scrolls. Pinning the bar to a scrolling page (`position: fixed`) is not enough. Because the page no
+  longer scrolls, the shell also does what a browser would: a new screen starts at its top, going back
+  returns a screen to where it was, a pop-up that changes the address leaves the list behind it alone,
+  keys still scroll the screen, and **tapping the place you're already on goes back to its top** (an
+  iPhone's tap on the clock can't reach a screen that scrolls inside the shell).
 - **A place with two or three closely related screens switches between them with tabs under its title**
   (like Budget / Transactions), one tap each. Screens that are each their own thing (net worth, savings,
   investing, debt) stand on their own, with their own title: the owner found them harder to use as tabs.
@@ -190,6 +199,7 @@ Ask before anything that changes or deletes real data.
 | --- | --- | --- |
 | Pull to refresh | `src/components/pull-to-refresh.tsx` | Tasks for Two, YouTube Dashboard |
 | Bottom bar, side menu | `src/components/shell.tsx` | all four |
+| A bar that stays put: the screen scrolls inside the shell | `src/components/screen-scroll.ts`, `ScreenMemory` in `shell.tsx`, `.screen` in `globals.css` | Passbook |
 | The five places and the tabs under a title | `src/components/nav.tsx` | Passbook |
 | Sheet pop-up with drag handle | `Dialog` in `src/components/ui.tsx` | Roux |
 | Undo messages | `toast()` in `src/components/ui.tsx` | Tasks for Two, Roux, YouTube Dashboard |

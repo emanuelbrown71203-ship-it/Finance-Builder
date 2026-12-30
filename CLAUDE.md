@@ -158,6 +158,22 @@ for it to be remembered and used whenever an app is built.
   the owner prefers: on a phone the Wealth button opens a sheet to pick one, and the side menu on a wide
   screen lists them separately. A new screen joins a place (as a tab, a screen in Wealth's sheet, or a
   row on You), and Home stays short.
+- **The bottom bar stays put: on a phone the page itself never scrolls** (the owner: "every time I swipe up,
+  my bottom bar goes with it"; an iPhone drags whatever is pinned to a page that moves). Below `lg` the shell
+  fills the display (`.app-shell`), the screen scrolls inside it (`#screen`, `.screen` in `globals.css`: no
+  bounce, never hands a swipe on, always at least a pixel to scroll) and the bar is part of the shell, not
+  `fixed`. Wide screens scroll the page as before. So **nothing asks the window where it is**: how far down
+  and "did it scroll?" come from `src/components/screen-scroll.ts` (`scrolledBy`, `atTop`, `onScreenScroll`),
+  and the shell decides where a screen starts (`ScreenMemory` in `shell.tsx`, drawn after `#screen` so it has
+  the last word over the framework's own scrolling): a new screen starts at its top, going back returns a
+  screen to where it was (again as it fills in), a link to a part of a screen (`/settings#notifications`) is
+  left to scroll there, and a pop-up that changes the address under a list uses **`replaceInPlace(router,
+  href)`, never `router.replace(href, { scroll: false })`** (which the shell would send to the top). What a
+  page that scrolls gave for free is done by hand too: tapping the place you're on goes back to its top
+  (`toTop`: an iPhone's tap on the clock can't reach a screen inside the shell), the screen holds the focus
+  so Page Down and the arrows scroll it (`focusScreen`), and a page an iPhone's keyboard left out of place is
+  put back, never while something is being typed into (`keepPageStill`). `tests/screen-scroll.test.ts` walks
+  the source for all of that. Not checked on a real iPhone from here: ask the owner to try it.
 - Bank access tokens are stored encrypted. The app can read accounts and can never move money.
 - **Pull to refresh asks the banks to check now** (Plaid `/transactions/refresh`, `refreshItem`), at most
   once every five minutes per bank (`items.refreshed_at`, claimed atomically), only on a pull or the
@@ -363,6 +379,8 @@ for it to be remembered and used whenever an app is built.
    and look at them. Check for sideways scrolling.
 3. Touch features (pull to refresh, sheets) can be driven in Playwright with a phone device and
    `Input.dispatchTouchEvent` over a CDP session.
+   If a change to `globals.css` doesn't show up in `npm run dev` (it has served a stale stylesheet after
+   edits and after `git stash`), stop it, delete `.next/dev` and start it again.
 4. After changing `src/db/schema.ts`: `npm run db:generate`. The real database is updated with
    `npx tsx scripts/install-sql.ts --from <n>` (ask the owner first), never `npm run db:migrate`:
    on Supabase that would put the tables in `public`, where browsers can reach them.
